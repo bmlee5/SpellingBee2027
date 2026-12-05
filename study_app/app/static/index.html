@@ -18,7 +18,8 @@
       </div>
 
       <nav class="nav-tabs" role="tablist">
-        <button class="nav-tab active" data-tab="wordbank" role="tab">Word Bank</button>
+        <button class="nav-tab active" data-tab="practice" role="tab">Practice</button>
+        <button class="nav-tab" data-tab="wordbank" role="tab">Word Bank</button>
         <button class="nav-tab" data-tab="progress" role="tab">Progress</button>
         <button class="nav-tab" data-tab="settings" role="tab">Settings</button>
       </nav>
@@ -32,8 +33,222 @@
   </header>
 
   <main class="container">
+    <!-- ==================== PRACTICE TAB ==================== -->
+    <section id="tab-practice" class="tab-panel active">
+      <!-- Setup View -->
+      <div id="practiceSetup" class="card setup-card">
+        <div class="setup-header">
+          <div>
+            <h1>Start a Spelling Practice Session</h1>
+            <p class="muted">Listen to each word, use the stage clues, and type your spelling. The word stays hidden until you spell it right or click Show Answer.</p>
+          </div>
+          <div id="setupQuickStats" class="quick-stats-row"></div>
+        </div>
+
+        <div class="setup-grid">
+          <div class="field-group">
+            <label class="field-label">Difficulty Level / List</label>
+            <div id="levelPills" class="pill-group">
+              <button class="pill" data-level="One Bee">One Bee <span class="pill-count" data-count-level="One Bee"></span></button>
+              <button class="pill active" data-level="Two Bee">Two Bee <span class="pill-count" data-count-level="Two Bee"></span></button>
+              <button class="pill" data-level="Three Bee">Three Bee <span class="pill-count" data-count-level="Three Bee"></span></button>
+              <button class="pill" data-level="New 2027">New 2027 <span class="pill-count" data-count-level="New 2027"></span></button>
+              <button class="pill hidden" id="schoolLevelPill" data-level="School">School <span class="pill-count" data-count-level="School"></span></button>
+              <button class="pill" data-level="Missed Review">Missed Review <span class="pill-count" data-count-level="Missed Review"></span></button>
+              <button class="pill" data-level="All 2027">All 2027 <span class="pill-count" data-count-level="All 2027"></span></button>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label">Word Selection Strategy</label>
+            <div id="strategyPills" class="pill-group">
+              <button class="pill active" data-strategy="smart_mix">Smart Mix <small>(Review + New)</small></button>
+              <button class="pill" data-strategy="untested_first">Untested First</button>
+              <button class="pill" data-strategy="missed_2027">Missed in 2027</button>
+              <button class="pill" data-strategy="missed_past">Missed in 2024–25</button>
+              <button class="pill" data-strategy="random">Random</button>
+              <button class="pill" data-strategy="alphabetical">Alphabetical (A–Z)</button>
+            </div>
+            <div id="alphaStartRow" class="alpha-start-row hidden">
+              <label for="startLetterSelect">Start from letter:</label>
+              <select id="startLetterSelect" class="select"></select>
+            </div>
+          </div>
+
+          <div class="field-group two-col">
+            <div>
+              <label class="field-label">Session Size</label>
+              <div id="countPills" class="pill-group">
+                <button class="pill" data-count="10">10</button>
+                <button class="pill" data-count="20">20</button>
+                <button class="pill active" data-count="25">25</button>
+                <button class="pill" data-count="30">30</button>
+                <button class="pill" data-count="50">50</button>
+              </div>
+            </div>
+
+            <div>
+              <label class="field-label">Options</label>
+              <div class="checkbox-stack">
+                <label class="check-row">
+                  <input type="checkbox" id="autoPlayCheck" checked />
+                  <span>Auto-play pronunciation on next word</span>
+                </label>
+                <label class="check-row">
+                  <input type="checkbox" id="includePastMasteredCheck" checked />
+                  <span>Include words already mastered in 2024–25</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="setup-footer">
+          <button id="startSessionBtn" class="btn btn-primary btn-lg">Start Spelling Quiz</button>
+          <span class="shortcut-hint">Shortcuts: <kbd>Enter</kbd> Check / Next · <kbd>Alt+P</kbd> Play · <kbd>Alt+R</kbd> Slow · <kbd>Alt+H</kbd> Show Answer</span>
+        </div>
+      </div>
+
+      <!-- Active Practice Quiz -->
+      <div id="practiceActive" class="hidden">
+        <div class="session-topbar card">
+          <div class="session-meta">
+            <span id="sessionTitleLabel" class="session-title"></span>
+            <span id="sessionProgressText" class="session-progress-text">Word 1 / 25</span>
+          </div>
+          <div class="progress-track">
+            <div id="sessionProgressBar" class="progress-fill" style="width: 0%"></div>
+          </div>
+          <div class="session-counters">
+            <span class="counter-good">✓ <b id="sessionCorrectCount">0</b></span>
+            <span class="counter-bad">✗ <b id="sessionMissedCount">0</b></span>
+            <span class="counter-streak">Streak: <b id="sessionStreak">0</b></span>
+            <button id="endSessionBtn" class="btn btn-ghost btn-sm">End Session</button>
+          </div>
+        </div>
+
+        <div class="pronouncer-card card">
+          <!-- Word Hero (hidden until solved or Show Answer clicked) -->
+          <div class="word-hero">
+            <div class="word-hero-top">
+              <div class="word-badges" id="activeBadges"></div>
+              <button id="activeStarBtn" class="star-btn" title="Star word for extra review">☆</button>
+            </div>
+            <div id="activeWordHiddenBanner" class="word-hidden-banner">
+              <span class="word-hidden-icon" aria-hidden="true">🎧</span>
+              <span>Listen to the word and type your spelling below</span>
+            </div>
+            <div id="activeWordRevealWrap" class="hidden">
+              <h2 id="activeWordText" class="word-display">—</h2>
+              <div id="activeAltSpellings" class="alt-spellings"></div>
+            </div>
+            <div id="activeHistoryRow" class="history-badges"></div>
+          </div>
+
+          <!-- Audio Strip -->
+          <div class="audio-strip">
+            <button id="playAudioBtn" class="btn btn-primary btn-audio" title="Play Word (Alt+P)">
+              <span aria-hidden="true">🔊</span> Play Word <kbd>Alt+P</kbd>
+            </button>
+            <button id="playSlowBtn" class="btn btn-secondary" title="Slow Replay (Alt+R)">
+              <span aria-hidden="true">🐢</span> Slow <kbd>Alt+R</kbd>
+            </button>
+            <div id="activePronInfo" class="pron-info">
+              <span id="activePhonetic" class="phonetic-text hidden"></span>
+              <span id="activeSyllables" class="syllable-text hidden"></span>
+              <span id="activeAudioSource" class="source-badge"></span>
+            </div>
+          </div>
+
+          <!-- Listen & Type Input Dock -->
+          <div class="typing-dock">
+            <div class="typing-row">
+              <input
+                type="text"
+                id="spellingInput"
+                class="spelling-input"
+                placeholder="Type the spelling here and press Enter..."
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="off"
+                spellcheck="false"
+              />
+              <button id="checkSpellingBtn" class="btn btn-primary btn-lg">Check Spelling</button>
+              <button id="showAnswerBtn" class="btn btn-secondary" title="Reveal word (Alt+H)">Show Answer <kbd>Alt+H</kbd></button>
+            </div>
+            <div id="spellingFeedback" class="feedback-banner hidden"></div>
+            <div class="practice-action-row">
+              <div class="practice-action-left">
+                <button id="undoBtn" class="btn btn-ghost btn-sm" title="Undo last scored word" disabled>↩ Undo</button>
+                <button id="skipBtn" class="btn btn-ghost btn-sm" title="Skip without recording">Skip Word</button>
+              </div>
+              <button id="nextWordBtn" class="btn btn-success btn-lg hidden">Next Word → <kbd>Enter</kbd></button>
+            </div>
+          </div>
+
+          <!-- Official Stage Clues Card -->
+          <div class="stage-card" id="activeStageCard">
+            <div class="stage-top-meta">
+              <div>
+                <span class="stage-label">Part of Speech</span>
+                <div id="activePos" class="stage-value">—</div>
+              </div>
+              <div>
+                <span class="stage-label">Language of Origin / Etymology</span>
+                <div id="activeEtymology" class="stage-value">—</div>
+              </div>
+            </div>
+
+            <div class="stage-section">
+              <span class="stage-label">Definitions</span>
+              <ol id="activeDefinitions" class="definition-list"></ol>
+            </div>
+
+            <div id="activeExamplesWrap" class="stage-section hidden">
+              <span class="stage-label">Example Sentence</span>
+              <ul id="activeExamples" class="example-list"></ul>
+            </div>
+
+            <div id="activeAltPronsWrap" class="stage-section hidden">
+              <span class="stage-label">Alternate Pronunciations</span>
+              <div id="activeAltProns" class="stage-value"></div>
+            </div>
+
+            <details id="activeStoryWrap" class="story-details hidden">
+              <summary>📖 Word Story from 2027 Guide</summary>
+              <div id="activeStoryText" class="story-body"></div>
+            </details>
+
+            <div id="activeNotesBanner" class="notes-banner hidden"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Session Summary View -->
+      <div id="practiceSummary" class="card summary-card hidden">
+        <div class="summary-header">
+          <div>
+            <span class="badge badge-new">Session Complete</span>
+            <h2 id="summaryTitle">Great Practice!</h2>
+          </div>
+          <div class="summary-big-score" id="summaryScoreBig">0 / 0</div>
+        </div>
+
+        <div id="summaryMissedSection" class="summary-missed-section">
+          <h3>Words to Review</h3>
+          <div id="summaryMissedList" class="missed-review-list"></div>
+        </div>
+
+        <div class="summary-actions">
+          <button id="retestMissedBtn" class="btn btn-primary hidden">Retest Missed Words</button>
+          <button id="newSessionBtn" class="btn btn-secondary">Back to Session Setup</button>
+          <button type="button" id="summaryExportExcelBtn" class="btn btn-ghost">Export Progress to Excel</button>
+        </div>
+      </div>
+    </section>
+
     <!-- ==================== WORD BANK TAB ==================== -->
-    <section id="tab-wordbank" class="tab-panel active">
+    <section id="tab-wordbank" class="tab-panel">
       <div class="card">
         <div class="wb-toolbar">
           <div class="wb-filters">
@@ -50,11 +265,17 @@
               <option value="all">All Statuses</option>
               <option value="not_reviewed">Not Reviewed</option>
               <option value="reviewed">Reviewed</option>
+              <option value="untested_2027">Untested in 2027</option>
+              <option value="needs_review">Needs Review (Last Missed)</option>
+              <option value="missed_2027">Any Miss in 2027</option>
+              <option value="mastered_2027">Mastered in 2027 (100%)</option>
               <option value="missed_past">Missed in 2024–25</option>
+              <option value="never_tested_ever">Never Tested (2024–27)</option>
               <option value="starred">Starred Only</option>
             </select>
           </div>
           <div class="wb-actions">
+            <button id="wbQuizFilteredBtn" class="btn btn-primary">Quiz Filtered Words</button>
             <button id="openImportModalBtn" class="btn btn-secondary">+ Import School / Custom List</button>
           </div>
         </div>
@@ -81,6 +302,7 @@
                 <th style="width: 36px;">★</th>
                 <th>Word</th>
                 <th>Level</th>
+                <th>2027 Score</th>
                 <th>2024–25 History</th>
                 <th>Notes</th>
                 <th style="width: 115px;">Actions</th>
@@ -105,8 +327,8 @@
     <section id="tab-progress" class="tab-panel">
       <div class="progress-header-row">
         <div>
-          <h1>2027 Study Progress</h1>
-          <p class="muted">Track how many words you have reviewed across each level, and export anytime to Excel.</p>
+          <h1>2027 Study &amp; Practice Progress</h1>
+          <p class="muted">Track reviewed words, practice quiz accuracy, and session logs, or export anytime to Excel.</p>
         </div>
         <button type="button" id="progressExportExcelBtn" class="btn btn-primary">⬇ Export to Excel (.xlsx)</button>
       </div>
@@ -115,9 +337,17 @@
 
       <div id="progressLevelCards" class="level-cards-grid"></div>
 
-      <div class="card">
-        <h2>Imported 2024–2025 History</h2>
-        <div id="pastHistorySummary" class="past-summary"></div>
+      <div class="progress-split">
+        <div class="card">
+          <h2>Recent 2027 Practice Sessions</h2>
+          <p class="muted small">Click any session row to inspect every word quizzed.</p>
+          <div id="sessionsListWrap" class="sessions-list"></div>
+        </div>
+
+        <div class="card">
+          <h2>Imported 2024–2025 History</h2>
+          <div id="pastHistorySummary" class="past-summary"></div>
+        </div>
       </div>
     </section>
 
@@ -149,14 +379,14 @@
             </div>
 
             <div class="btn-row">
-              <button id="saveKeysBtn" class="btn btn-primary">Save & Test Keys</button>
+              <button id="saveKeysBtn" class="btn btn-primary">Save &amp; Test Keys</button>
             </div>
             <div id="keyTestResult" class="test-result hidden"></div>
           </div>
         </div>
 
         <div class="card">
-          <h2>Speech Fallback & Offline Pre-Cache</h2>
+          <h2>Speech Fallback &amp; Offline Pre-Cache</h2>
           <p class="muted">Used automatically when a word isn't in Collegiate/Medical (e.g., Unabridged-only words) or if API keys aren't set yet.</p>
 
           <div class="form-stack">
@@ -178,7 +408,7 @@
 
           <hr class="divider" />
 
-          <h3>Pre-Cache Dictionary & Audio</h3>
+          <h3>Pre-Cache Dictionary &amp; Audio</h3>
           <p class="muted small" id="cacheStatsText">0 words cached locally.</p>
           <div class="btn-row">
             <select id="prefetchLevelSelect" class="select">

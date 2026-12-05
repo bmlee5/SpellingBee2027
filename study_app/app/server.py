@@ -13,13 +13,16 @@ from pydantic import BaseModel, Field
 
 from app.db import (
     backup_database_to_path,
+    create_session,
     db_session,
     get_overview_stats,
     get_word_by_id,
     init_schema,
     list_words,
     normalize_word,
+    select_session_words,
 )
+from app.exporter import export_workbook_bytes
 from app.mw_client import (
     get_or_fetch_mw_data,
     load_config,
@@ -27,7 +30,6 @@ from app.mw_client import (
     save_config,
     test_keys,
 )
-from app.exporter import export_workbook_bytes
 from app.paths import DATA_DIR, DB_PATH, STATIC_DIR
 
 
@@ -39,6 +41,24 @@ async def _lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Spelling Bee 2027 Study Companion", lifespan=_lifespan)
+
+
+class SessionCreateRequest(BaseModel):
+    level: str = "Two Bee"
+    strategy: str = "smart_mix"
+    count: int = Field(default=25, ge=1, le=200)
+    start_letter: str | None = None
+    include_past_mastered: bool = True
+    custom_word_ids: list[int] | None = None
+    status_filter: str | None = None
+    q: str | None = None
+
+
+class AttemptCreateRequest(BaseModel):
+    session_id: int
+    word_id: int
+    correct: bool
+    mistake_note: str = ""
 
 
 class WordPatchRequest(BaseModel):
@@ -196,6 +216,133 @@ def api_get_audio(word_id: int) -> FileResponse:
         if resolved is None or not resolved.exists():
             raise HTTPException(status_code=404, detail="No Merriam-Webster audio cached for this word")
         return FileResponse(resolved, media_type="audio/mpeg")
+
+
+@app.post("/api/sessions")
+def api_create_session(body: SessionCreateRequest) -> dict[str, Any]:
+    with db_session() as conn:
+        words = select_session_words(
+            conn,
+            level=body.level,
+            strategy=body.strategy,
+            count=body.count,
+            start_letter=body.start_letter,
+            include_past_mastered=body.include_past_mastered,
+            custom_word_ids=body.custom_word_ids,
+            status_filter=body.status_filter,
+            q=body.q,
+        )
+        if not words:
+            raise HTTPException(status_code=400, detail="No words matched the selected filters.")
+        session = create_session(
+            conn,
+            level_filter=body.level,
+            strategy=body.strategy,
+            target_count=len(words),
+        )
+        return {"session": session, "words": words}
+
+
+@app.get("/api/sessions")
+def api_list_sessions(limit: int = Query(default=50, ge=1, le=200)) -> list[dict[str, Any]]:
+    with db_session() as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                s.*,
+                COUNT(a.id) AS tested_count,
+                SUM(CASE WHEN a.correct = 1 THEN 1 ELSE 0 END) AS correct_count
+            FROM sessions s
+            LEFT JOIN attempts a ON a.session_id = s.id
+            GROUP BY s.id
+            ORDER BY s.id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            tc = d["tested_count"] or 0
+            cc = d["correct_count"] or 0
+            d["accuracy"] = round(cc / tc, 4) if tc > 0 else None
+            out.append(d)
+        return out
+
+
+@app.get("/api/sessions/{session_id}")
+def api_get_session_detail(session_id: int) -> dict[str, Any]:
+    with db_session() as conn:
+        s_row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        if not s_row:
+            raise HTTPException(status_code=404, detail="Session not found")
+        attempts = conn.execute(
+            """
+            SELECT a.id, a.word_id, a.correct, a.mistake_note, a.tested_at,
+                   w.word, w.level, w.is_new_2027
+            FROM attempts a
+            JOIN words w ON w.id = a.word_id
+            WHERE a.session_id = ?
+            ORDER BY a.id ASC
+            """,
+            (session_id,),
+        ).fetchall()
+        return {
+            "session": dict(s_row),
+            "attempts": [dict(a) for a in attempts],
+        }
+
+
+@app.post("/api/sessions/{session_id}/complete")
+def api_complete_session(session_id: int) -> dict[str, Any]:
+    with db_session() as conn:
+        now = datetime.now().isoformat(timespec="seconds")
+        conn.execute(
+            "UPDATE sessions SET completed_at = COALESCE(completed_at, ?) WHERE id = ?",
+            (now, session_id),
+        )
+        row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Session not found")
+        return dict(row)
+
+
+@app.delete("/api/sessions/{session_id}")
+def api_delete_session(session_id: int) -> dict[str, Any]:
+    with db_session() as conn:
+        cur = conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Session not found")
+        return {"deleted": True, "id": session_id}
+
+
+@app.post("/api/attempts")
+def api_create_attempt(body: AttemptCreateRequest) -> dict[str, Any]:
+    with db_session() as conn:
+        now = datetime.now().isoformat(timespec="seconds")
+        cur = conn.execute(
+            """
+            INSERT INTO attempts (session_id, word_id, correct, mistake_note, tested_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (body.session_id, body.word_id, 1 if body.correct else 0, body.mistake_note.strip(), now),
+        )
+        conn.execute(
+            "UPDATE words SET is_reviewed = 1, reviewed_at = COALESCE(reviewed_at, ?) WHERE id = ?",
+            (now, body.word_id),
+        )
+        aid = cur.lastrowid
+        row = conn.execute("SELECT * FROM attempts WHERE id = ?", (aid,)).fetchone()
+        return dict(row)
+
+
+@app.delete("/api/attempts/{attempt_id}")
+def api_delete_attempt(attempt_id: int) -> dict[str, Any]:
+    with db_session() as conn:
+        cur = conn.execute("DELETE FROM attempts WHERE id = ?", (attempt_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Attempt not found")
+        return {"deleted": True, "id": attempt_id}
 
 
 @app.post("/api/words/import")

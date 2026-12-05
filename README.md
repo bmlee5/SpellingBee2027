@@ -3,7 +3,7 @@
 This repository contains two local applications built around the official **2027 Scripps *Words of the Champions*** study guide:
 
 1. **Parent Pronouncer Console** (root folder) — a local web app built for parent-led oral Spelling Bee practice, simulating a real competition stage with one-click Merriam-Webster human audio, official stage prompts, spaced review of missed words, 2024–2025 history carry-over, and one-click Excel export.
-2. **Student Study Companion** (`study_app/`) — a standalone Windows desktop app (`pywebview` + FastAPI packaged with PyInstaller) designed for independent student study, with **Word Bank** (auto-checked `Reviewed` tracking), **Progress**, and **Settings**, requiring no Python installation on the student's PC.
+2. **Student Study Companion** (`study_app/`) — a standalone Windows desktop app (`pywebview` + FastAPI packaged with PyInstaller) designed for independent student study, with **Practice** (listen-and-type self-quiz), **Word Bank** (auto-checked `Reviewed` tracking), **Progress**, and **Settings**, requiring no Python installation on the student's PC.
 
 ---
 
@@ -54,12 +54,12 @@ SpellingBee/
 ├── study_app/             # Standalone Student Study Companion (Windows Desktop App)
 │   ├── app/
 │   │   ├── __init__.py
-│   │   ├── db.py          # Study DB schema, Reviewed tracking & stats
-│   │   ├── exporter.py    # Summary + per-level .xlsx study export
+│   │   ├── db.py          # Study DB schema, Reviewed tracking, Practice sessions & stats
+│   │   ├── exporter.py    # Summary + per-level .xlsx study & practice export
 │   │   ├── mw_client.py   # Portable Merriam-Webster v3 client & relative audio cache
 │   │   ├── paths.py       # Source vs frozen PyInstaller path resolution
 │   │   ├── server.py      # FastAPI backend & REST API
-│   │   └── static/        # Word Bank, Progress, Settings SPA
+│   │   └── static/        # Practice, Word Bank, Progress, Settings SPA
 │   ├── scripts/
 │   │   └── prepare_data.py # Populates study DB, history, cached audio & config
 │   ├── desktop.py         # Native Edge WebView2 window launcher + Save As API
@@ -105,8 +105,9 @@ Then open `http://127.0.0.1:8765` in your browser.
 
 The `study_app/` application lets a student independently study the 2027 word list in a native Windows desktop window (`SpellingBee2027Study.exe`) without needing Python installed:
 
-- **Word Bank (Default Tab):** Filter by level (`One Bee`, `Two Bee`, `Three Bee`, `New 2027`, imported `School List`), A–Z bar, search, or status (`Not Reviewed`, `Reviewed`, `Missed in 2024–25`, `Starred Only`), with top & bottom pagination that auto-scrolls to the top on page change. Playing pronunciation or opening a word's definition automatically marks **Reviewed**, and the checkbox or modal toggle lets the student check/uncheck manually.
-- **Progress:** Displays an overall coverage bar and per-level cards with reviewed count, percentage, remaining words, 2024–2025 history summary, and Excel export.
+- **Practice (Default Tab — Listen & Type Quiz):** Select a level (`One Bee`, `Two Bee`, `Three Bee`, `New 2027`, `School`, `Missed Review`, `All 2027`), word selection strategy, and session size. Each word stays hidden (with spellcheck disabled, phonetics/syllables/notes hidden, and word occurrences masked as `_____` in definitions and examples) until typed correctly or revealed with **Show Answer**. Uses first-try scoring (case- and accent-insensitive, accepting official alternate spellings), lets the student retry after a miss, and automatically marks practiced words as **Reviewed**. Shortcuts: `Enter` (Check / Next), `Alt+P` (Play), `Alt+R` (Slow), `Alt+H` (Show Answer).
+- **Word Bank:** Filter by level, A–Z bar, search, or status (`Not Reviewed`, `Reviewed`, `Untested in 2027`, `Needs Review`, `Any Miss in 2027`, `Mastered in 2027`, `Missed in 2024–25`, `Never Tested`, `Starred Only`), launch **Quiz Filtered Words**, and navigate with top & bottom pagination that auto-scrolls to the top on page change. Playing pronunciation or opening a word's definition automatically marks **Reviewed**, and the checkbox or modal toggle lets the student check/uncheck manually.
+- **Progress:** Displays an overall coverage bar, per-level cards with reviewed count, percentage, practiced count, and 2027 accuracy, expandable **Recent 2027 Practice Sessions** (with session delete), **Imported 2024–2025 History**, and Excel export.
 - **Settings:** Same Merriam-Webster API key management, speech voice/speed fallback, offline pre-caching (`Pre-cache Next 50 Words`), and `.db`/`.xlsx` backup tools.
 
 ### Building the Standalone Windows App

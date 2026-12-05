@@ -4,9 +4,33 @@ const state = {
   stats: null,
   settings: null,
   voices: [],
+  // Practice setup
+  setup: {
+    level: "Two Bee",
+    strategy: "smart_mix",
+    count: 25,
+    startLetter: "A",
+  },
+  // Active quiz session
+  session: null,
+  queue: [],
+  idx: 0,
+  correctCount: 0,
+  missedCount: 0,
+  streak: 0,
+  historyLog: [], // {attemptId, wordId, word, level, correct, mistakeNote, idx}
+  wordState: {
+    attemptRecorded: false,
+    attemptId: null,
+    firstTryCorrect: null,
+    revealed: false,
+    solved: false,
+    wrongGuesses: [],
+  },
   wordCache: new Map(), // wordId -> full word detail from /api/words/{id}
   audioEl: new Audio(),
   activeModalWordId: null,
+  // Word Bank
   wb: {
     level: "All",
     status: "all",
@@ -64,6 +88,80 @@ function escapeHtml(str) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function escapeRegExp(str) {
+  return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function normalizeForCheck(str) {
+  return String(str || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/’/g, "'")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function getAcceptedSpellings(wordObj) {
+  const accepted = new Set();
+  const addCandidate = (raw) => {
+    const cleaned = String(raw || "").replace(/\*+$/g, "").trim();
+    const norm = normalizeForCheck(cleaned);
+    if (norm) accepted.add(norm);
+    if (cleaned.includes("/")) {
+      cleaned.split("/").forEach((part) => {
+        const pn = normalizeForCheck(part);
+        if (pn) accepted.add(pn);
+      });
+    }
+  };
+  addCandidate(wordObj?.word);
+  (wordObj?.alt_spellings || []).forEach((alt) => {
+    if (typeof alt === "string") addCandidate(alt);
+    else if (alt && typeof alt === "object") {
+      addCandidate(alt.word);
+      addCandidate(alt.display);
+    }
+  });
+  return accepted;
+}
+
+function maskWordInText(text, wordObj) {
+  if (!text || !wordObj) return text || "";
+  const rawTerms = new Set();
+  const collectTerm = (raw) => {
+    const cleaned = String(raw || "").replace(/\*+$/g, "").trim();
+    if (!cleaned) return;
+    rawTerms.add(cleaned);
+    const ascii = cleaned.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+    if (ascii) rawTerms.add(ascii);
+    if (cleaned.includes("/")) {
+      cleaned.split("/").forEach((p) => {
+        const pt = p.trim();
+        if (pt) {
+          rawTerms.add(pt);
+          const pa = pt.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+          if (pa) rawTerms.add(pa);
+        }
+      });
+    }
+  };
+  collectTerm(wordObj.word);
+  (wordObj.alt_spellings || []).forEach((alt) => {
+    if (typeof alt === "string") collectTerm(alt);
+    else if (alt && typeof alt === "object") {
+      collectTerm(alt.word);
+      collectTerm(alt.display);
+    }
+  });
+
+  const sorted = [...rawTerms].filter((t) => t.length >= 2).sort((a, b) => b.length - a.length);
+  if (!sorted.length) return text;
+  const pattern = sorted.map((t) => `${escapeRegExp(t)}(?:s|es|ed|ing)?`).join("|");
+  const re = new RegExp(`(^|[^\\p{L}\\p{N}])(?:${pattern})(?=$|[^\\p{L}\\p{N}])`, "giu");
+  return text.replace(re, "$1_____");
 }
 
 async function triggerFileExport(kind) {
@@ -170,6 +268,27 @@ async function refreshStats() {
     pill.className = "status-pill status-warn";
   }
 
+  const map = {};
+  (stats.levels || []).forEach((l) => (map[l.level] = l));
+  document.querySelectorAll("[data-count-level]").forEach((el) => {
+    const lvl = el.dataset.countLevel;
+    if (lvl === "All 2027") el.textContent = `(${stats.overall.total_words})`;
+    else if (lvl === "New 2027") el.textContent = `(${stats.new_2027.total_words})`;
+    else if (lvl === "Missed Review") el.textContent = `(${stats.overall.needs_review || 0})`;
+    else if (map[lvl]) el.textContent = `(${map[lvl].total_words})`;
+  });
+
+  if (map["School"]) {
+    $("schoolLevelPill").classList.remove("hidden");
+  }
+
+  $("setupQuickStats").innerHTML = `
+    <div class="quick-stat-chip"><b>${stats.overall.reviewed_count} / ${stats.overall.total_words}</b><span>Words Reviewed</span></div>
+    <div class="quick-stat-chip"><b>${stats.overall.unique_tested} / ${stats.overall.total_words}</b><span>2027 Practiced</span></div>
+    <div class="quick-stat-chip"><b>${pctText(stats.overall.accuracy)}</b><span>2027 Accuracy</span></div>
+    <div class="quick-stat-chip"><b>${stats.overall.needs_review || 0}</b><span>Need Review</span></div>
+  `;
+
   updateLevelFilterOptions();
   updateWbReviewedSummary();
   renderProgressTab();
@@ -246,9 +365,11 @@ function switchTab(tabName) {
   });
   if (tabName === "wordbank") {
     updateWbReviewedSummary();
+    loadWordBank();
   }
   if (tabName === "progress") {
     refreshStats();
+    loadSessionsList();
   }
 }
 
@@ -256,6 +377,569 @@ document.querySelectorAll(".nav-tab").forEach((btn) => {
   btn.addEventListener("click", () => switchTab(btn.dataset.tab));
 });
 $("mwStatusPill").addEventListener("click", () => switchTab("settings"));
+
+/* ==================== PRACTICE SETUP & LISTEN-AND-TYPE QUIZ ==================== */
+function initSetupControls() {
+  const sel = $("startLetterSelect");
+  for (let code = 65; code <= 90; code++) {
+    const ch = String.fromCharCode(code);
+    const opt = document.createElement("option");
+    opt.value = ch;
+    opt.textContent = ch;
+    sel.appendChild(opt);
+  }
+  sel.addEventListener("change", () => (state.setup.startLetter = sel.value));
+
+  $("levelPills").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-level]");
+    if (!btn) return;
+    $("levelPills").querySelectorAll(".pill").forEach((p) => p.classList.remove("active"));
+    btn.classList.add("active");
+    state.setup.level = btn.dataset.level;
+  });
+
+  $("strategyPills").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-strategy]");
+    if (!btn) return;
+    $("strategyPills").querySelectorAll(".pill").forEach((p) => p.classList.remove("active"));
+    btn.classList.add("active");
+    state.setup.strategy = btn.dataset.strategy;
+    $("alphaStartRow").classList.toggle("hidden", state.setup.strategy !== "alphabetical");
+  });
+
+  $("countPills").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-count]");
+    if (!btn) return;
+    $("countPills").querySelectorAll(".pill").forEach((p) => p.classList.remove("active"));
+    btn.classList.add("active");
+    state.setup.count = Number(btn.dataset.count);
+  });
+
+  $("startSessionBtn").addEventListener("click", () => startSession());
+}
+
+function resetWordState() {
+  state.wordState = {
+    attemptRecorded: false,
+    attemptId: null,
+    firstTryCorrect: null,
+    revealed: false,
+    solved: false,
+    wrongGuesses: [],
+  };
+}
+
+async function startSession(overridePayload = null) {
+  try {
+    const payload = overridePayload || {
+      level: state.setup.level,
+      strategy: state.setup.strategy,
+      count: state.setup.count,
+      start_letter: state.setup.strategy === "alphabetical" ? state.setup.startLetter : null,
+      include_past_mastered: $("includePastMasteredCheck").checked,
+    };
+
+    const res = await api("/api/sessions", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+
+    state.session = res.session;
+    state.queue = res.words;
+    state.idx = 0;
+    state.correctCount = 0;
+    state.missedCount = 0;
+    state.streak = 0;
+    state.historyLog = [];
+    state.wordCache.clear();
+    resetWordState();
+
+    $("practiceSetup").classList.add("hidden");
+    $("practiceSummary").classList.add("hidden");
+    $("practiceActive").classList.remove("hidden");
+
+    switchTab("practice");
+    await renderActiveWord();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function fetchWordDetail(wordId) {
+  if (state.wordCache.has(wordId)) return state.wordCache.get(wordId);
+  const detail = await api(`/api/words/${wordId}`);
+  state.wordCache.set(wordId, detail);
+  return detail;
+}
+
+function prefetchNextWord() {
+  const next = state.queue[state.idx + 1];
+  if (next && !state.wordCache.has(next.id)) {
+    fetchWordDetail(next.id).catch(() => {});
+  }
+}
+
+function updateSessionCountersUI() {
+  $("sessionProgressText").textContent = `Word ${Math.min(state.idx + 1, state.queue.length)} / ${state.queue.length}`;
+  $("sessionProgressBar").style.width = `${Math.round((state.idx / state.queue.length) * 100)}%`;
+  $("sessionCorrectCount").textContent = state.correctCount;
+  $("sessionMissedCount").textContent = state.missedCount;
+  $("sessionStreak").textContent = state.streak;
+  $("undoBtn").disabled = state.historyLog.length === 0;
+}
+
+async function renderActiveWord() {
+  if (state.idx >= state.queue.length) {
+    await finishSession();
+    return;
+  }
+
+  resetWordState();
+  const baseWord = state.queue[state.idx];
+  $("sessionTitleLabel").textContent = state.session.title;
+  updateSessionCountersUI();
+
+  const inp = $("spellingInput");
+  inp.value = "";
+  inp.disabled = false;
+  $("checkSpellingBtn").disabled = false;
+  $("showAnswerBtn").disabled = false;
+  $("nextWordBtn").classList.add("hidden");
+  $("spellingFeedback").className = "feedback-banner hidden";
+  $("spellingFeedback").textContent = "";
+
+  renderWordCardUI(baseWord, null);
+  inp.focus();
+
+  try {
+    const detail = await fetchWordDetail(baseWord.id);
+    if (state.queue[state.idx]?.id === baseWord.id) {
+      renderWordCardUI(detail, detail.mw);
+      if ($("autoPlayCheck").checked) {
+        playWordAudio(detail, false);
+      }
+    }
+  } catch {
+    if ($("autoPlayCheck").checked) {
+      playWordAudio(baseWord, false);
+    }
+  }
+
+  prefetchNextWord();
+}
+
+function renderWordCardUI(wordObj, mw) {
+  const revealed = state.wordState.revealed;
+
+  // Badges
+  const badges = [`<span class="badge ${levelBadgeClass(wordObj.level)}">${escapeHtml(wordObj.level)}</span>`];
+  if (wordObj.is_new_2027) badges.push(`<span class="badge badge-new">New 2027</span>`);
+  $("activeBadges").innerHTML = badges.join("");
+
+  const starBtn = $("activeStarBtn");
+  starBtn.textContent = wordObj.is_starred ? "★" : "☆";
+  starBtn.classList.toggle("starred", !!wordObj.is_starred);
+
+  // Word visibility (anti-spoiler)
+  $("activeWordHiddenBanner").classList.toggle("hidden", revealed);
+  $("activeWordRevealWrap").classList.toggle("hidden", !revealed);
+  $("activeWordText").textContent = wordObj.word;
+
+  const alts = wordObj.alt_spellings || [];
+  $("activeAltSpellings").textContent =
+    revealed && alts.length ? `Also accepted: ${alts.map((a) => a.display || a.word).join(" / ")}` : "";
+
+  // History pills
+  const histPills = [];
+  if (wordObj.total_hist > 0) {
+    const missedBefore = wordObj.correct_hist < wordObj.total_hist;
+    histPills.push(
+      `<span class="badge ${missedBefore ? "badge-past-miss" : "badge-past"}">2024–25: ${wordObj.correct_hist}/${wordObj.total_hist} correct</span>`
+    );
+  }
+  if (wordObj.total_2027 > 0) {
+    histPills.push(
+      `<span class="badge badge-past">2027 so far: ${wordObj.correct_2027}/${wordObj.total_2027}</span>`
+    );
+  }
+  $("activeHistoryRow").innerHTML = histPills.join("");
+
+  // Phonetics & Syllables stay hidden until revealed
+  $("activePhonetic").textContent = mw?.phonetic ? `\\${mw.phonetic}\\` : "";
+  $("activeSyllables").textContent = mw?.syllables ? `(${mw.syllables})` : "";
+  $("activePhonetic").classList.toggle("hidden", !revealed || !mw?.phonetic);
+  $("activeSyllables").classList.toggle("hidden", !revealed || !mw?.syllables);
+  $("activeAudioSource").textContent = mw?.audio_url ? `Merriam-Webster (${mw.source})` : "Speech Synthesis";
+
+  // Stage Clues Card
+  $("activePos").textContent = mw?.part_of_speech || "—";
+  $("activeEtymology").textContent = mw?.etymology || "—";
+
+  const rawDefs = [];
+  if (wordObj.pdf_definition) rawDefs.push(`[2027 Bee Guide] ${wordObj.pdf_definition}`);
+  (mw?.definitions || []).forEach((d) => rawDefs.push(d));
+
+  const defList = $("activeDefinitions");
+  defList.innerHTML = "";
+  if (rawDefs.length) {
+    rawDefs.forEach((rawDef) => {
+      const displayDef = revealed ? rawDef : maskWordInText(rawDef, wordObj);
+      const li = document.createElement("li");
+      li.innerHTML = `${escapeHtml(displayDef)} <button type="button" class="speak-mini-btn" title="Read definition aloud">🔊</button>`;
+      li.querySelector("button").addEventListener("click", () => speakTextTTS(displayDef));
+      defList.appendChild(li);
+    });
+  } else {
+    const li = document.createElement("li");
+    li.className = "muted";
+    li.textContent = mw
+      ? "No definition found in Collegiate/Medical (may be Unabridged-only)."
+      : state.stats?.api_status?.has_collegiate_key
+      ? "Loading dictionary entry..."
+      : "Add free Merriam-Webster API keys in Settings to display official definitions, language of origin, and human audio.";
+    defList.appendChild(li);
+  }
+
+  const examples = mw?.examples || [];
+  $("activeExamplesWrap").classList.toggle("hidden", examples.length === 0);
+  $("activeExamples").innerHTML = examples
+    .map((ex) => {
+      const shown = revealed ? ex : maskWordInText(ex, wordObj);
+      return `<li>${escapeHtml(shown)}</li>`;
+    })
+    .join("");
+
+  const altProns = mw?.alt_phonetics || [];
+  $("activeAltPronsWrap").classList.toggle("hidden", !revealed || altProns.length === 0);
+  $("activeAltProns").textContent = altProns.map((p) => `\\${p}\\`).join("  ·  ");
+
+  if (revealed && wordObj.word_story) {
+    $("activeStoryWrap").classList.remove("hidden");
+    $("activeStoryWrap").open = false;
+    $("activeStoryText").textContent = wordObj.word_story;
+  } else {
+    $("activeStoryWrap").classList.add("hidden");
+  }
+
+  if (revealed && wordObj.notes) {
+    $("activeNotesBanner").classList.remove("hidden");
+    $("activeNotesBanner").textContent = `Study note: ${wordObj.notes}`;
+  } else {
+    $("activeNotesBanner").classList.add("hidden");
+  }
+}
+
+async function recordAttempt(wordObj, correct, mistakeNote) {
+  const saved = await api("/api/attempts", {
+    method: "POST",
+    body: JSON.stringify({
+      session_id: state.session.id,
+      word_id: wordObj.id,
+      correct,
+      mistake_note: mistakeNote,
+    }),
+  });
+
+  if (correct) {
+    state.correctCount += 1;
+    state.streak += 1;
+  } else {
+    state.missedCount += 1;
+    state.streak = 0;
+  }
+
+  state.historyLog.push({
+    attemptId: saved.id,
+    wordId: wordObj.id,
+    word: wordObj.word,
+    level: wordObj.level,
+    correct,
+    mistakeNote,
+    idx: state.idx,
+  });
+
+  // Backend automatically marks word as reviewed; sync local caches
+  wordObj.is_reviewed = true;
+  if (state.wordCache.has(wordObj.id)) {
+    state.wordCache.get(wordObj.id).is_reviewed = true;
+  }
+  const wbItem = state.wb.items.find((w) => w.id === wordObj.id);
+  if (wbItem) wbItem.is_reviewed = true;
+
+  updateSessionCountersUI();
+  return saved;
+}
+
+function showFeedback(kindClass, text) {
+  const fb = $("spellingFeedback");
+  fb.className = `feedback-banner ${kindClass}`;
+  fb.textContent = text;
+}
+
+async function handleCheckSpelling() {
+  if (!state.session || state.idx >= state.queue.length) return;
+  const ws = state.wordState;
+  if (ws.revealed) {
+    await advanceToNextWord();
+    return;
+  }
+
+  const inp = $("spellingInput");
+  const raw = inp.value.trim();
+  if (!raw) {
+    inp.focus();
+    return;
+  }
+
+  const baseWord = state.queue[state.idx];
+  const detail = state.wordCache.get(baseWord.id) || baseWord;
+  const accepted = getAcceptedSpellings(detail);
+  const isMatch = accepted.has(normalizeForCheck(raw));
+
+  if (isMatch) {
+    if (!ws.attemptRecorded) {
+      const saved = await recordAttempt(detail, true, "");
+      ws.attemptRecorded = true;
+      ws.attemptId = saved.id;
+      ws.firstTryCorrect = true;
+    }
+    ws.revealed = true;
+    ws.solved = true;
+    renderWordCardUI(detail, detail.mw);
+
+    inp.disabled = true;
+    $("checkSpellingBtn").disabled = true;
+    $("showAnswerBtn").disabled = true;
+    const nextBtn = $("nextWordBtn");
+    nextBtn.classList.remove("hidden");
+
+    if (ws.firstTryCorrect) {
+      showFeedback("feedback-good", `✓ Correct! "${detail.word}"`);
+    } else {
+      showFeedback(
+        "feedback-info",
+        `✓ You spelled "${detail.word}" correctly on retry (first attempt was marked Missed).`
+      );
+    }
+    nextBtn.focus();
+  } else {
+    ws.wrongGuesses.push(raw);
+    if (!ws.attemptRecorded) {
+      const saved = await recordAttempt(detail, false, `Typed: ${raw}`);
+      ws.attemptRecorded = true;
+      ws.attemptId = saved.id;
+      ws.firstTryCorrect = false;
+    }
+    showFeedback(
+      "feedback-bad",
+      `✗ Not quite — you typed "${raw}". Try again or click Show Answer.`
+    );
+    inp.focus();
+    inp.select();
+  }
+}
+
+async function handleShowAnswer() {
+  if (!state.session || state.idx >= state.queue.length) return;
+  const ws = state.wordState;
+  if (ws.revealed) return;
+
+  const baseWord = state.queue[state.idx];
+  const detail = state.wordCache.get(baseWord.id) || baseWord;
+
+  if (!ws.attemptRecorded) {
+    const saved = await recordAttempt(detail, false, "Revealed without spelling");
+    ws.attemptRecorded = true;
+    ws.attemptId = saved.id;
+    ws.firstTryCorrect = false;
+  }
+
+  ws.revealed = true;
+  ws.solved = false;
+  renderWordCardUI(detail, detail.mw);
+
+  $("spellingInput").disabled = true;
+  $("checkSpellingBtn").disabled = true;
+  $("showAnswerBtn").disabled = true;
+
+  const priorText = ws.wrongGuesses.length
+    ? ` (Your guesses: ${ws.wrongGuesses.map((g) => `"${g}"`).join(", ")})`
+    : "";
+  showFeedback("feedback-info", `Correct spelling: ${detail.word}${priorText}`);
+
+  const nextBtn = $("nextWordBtn");
+  nextBtn.classList.remove("hidden");
+  nextBtn.focus();
+}
+
+async function advanceToNextWord() {
+  if (!state.session || state.idx >= state.queue.length) return;
+  state.idx += 1;
+  await renderActiveWord();
+}
+
+async function undoLastAttempt() {
+  const last = state.historyLog.pop();
+  if (!last) return;
+  await api(`/api/attempts/${last.attemptId}`, { method: "DELETE" });
+  if (last.correct) state.correctCount = Math.max(0, state.correctCount - 1);
+  else state.missedCount = Math.max(0, state.missedCount - 1);
+  state.streak = 0;
+  state.idx = last.idx;
+  state.wordCache.delete(last.wordId);
+  await renderActiveWord();
+  showToast(`Undid "${last.word}"`);
+}
+
+function skipCurrentWord() {
+  if (!state.session || state.idx >= state.queue.length) return;
+  state.idx += 1;
+  renderActiveWord();
+}
+
+async function finishSession() {
+  if (state.session) {
+    await api(`/api/sessions/${state.session.id}/complete`, { method: "POST" }).catch(() => {});
+  }
+  state.audioEl.pause();
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+
+  $("practiceActive").classList.add("hidden");
+  $("practiceSummary").classList.remove("hidden");
+
+  const total = state.correctCount + state.missedCount;
+  const acc = total > 0 ? Math.round((state.correctCount / total) * 100) : 0;
+  $("summaryTitle").textContent = `${state.session?.title || "Practice"} Complete`;
+  $("summaryScoreBig").textContent = `${state.correctCount} / ${total} (${acc}%)`;
+
+  const missed = state.historyLog.filter((h) => !h.correct);
+  const missedList = $("summaryMissedList");
+  if (missed.length) {
+    $("summaryMissedSection").classList.remove("hidden");
+    $("retestMissedBtn").classList.remove("hidden");
+    missedList.innerHTML = missed
+      .map(
+        (m) => `
+        <div class="missed-item">
+          <div>
+            <b>${escapeHtml(m.word)}</b>
+            <span class="badge ${levelBadgeClass(m.level)}">${escapeHtml(m.level)}</span>
+            ${m.mistakeNote ? `<div class="small muted">${escapeHtml(m.mistakeNote)}</div>` : ""}
+          </div>
+          <button class="btn btn-ghost btn-sm" onclick="openWordModal(${m.wordId})">Inspect</button>
+        </div>`
+      )
+      .join("");
+  } else {
+    $("summaryMissedSection").classList.add("hidden");
+    $("retestMissedBtn").classList.add("hidden");
+  }
+
+  refreshStats();
+}
+
+function initPracticeActionControls() {
+  $("playAudioBtn").addEventListener("click", () => {
+    const cur = state.queue[state.idx];
+    if (!cur) return;
+    const detail = state.wordCache.get(cur.id) || cur;
+    playWordAudio(detail, false);
+  });
+
+  $("playSlowBtn").addEventListener("click", () => {
+    const cur = state.queue[state.idx];
+    if (!cur) return;
+    const detail = state.wordCache.get(cur.id) || cur;
+    playWordAudio(detail, true);
+  });
+
+  $("activeStarBtn").addEventListener("click", async () => {
+    const cur = state.queue[state.idx];
+    if (!cur) return;
+    const detail = state.wordCache.get(cur.id) || cur;
+    const updated = await api(`/api/words/${cur.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ is_starred: !detail.is_starred }),
+    });
+    cur.is_starred = updated.is_starred;
+    if (state.wordCache.has(cur.id)) state.wordCache.get(cur.id).is_starred = updated.is_starred;
+    $("activeStarBtn").textContent = updated.is_starred ? "★" : "☆";
+    $("activeStarBtn").classList.toggle("starred", updated.is_starred);
+  });
+
+  $("checkSpellingBtn").addEventListener("click", () => handleCheckSpelling());
+  $("showAnswerBtn").addEventListener("click", () => handleShowAnswer());
+  $("nextWordBtn").addEventListener("click", () => advanceToNextWord());
+  $("skipBtn").addEventListener("click", () => skipCurrentWord());
+  $("undoBtn").addEventListener("click", () => undoLastAttempt());
+  $("endSessionBtn").addEventListener("click", () => finishSession());
+
+  $("spellingInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      handleCheckSpelling();
+    }
+  });
+
+  $("retestMissedBtn").addEventListener("click", () => {
+    const missedIds = [...new Set(state.historyLog.filter((h) => !h.correct).map((h) => h.wordId))];
+    if (!missedIds.length) return;
+    startSession({
+      level: "Retest Missed",
+      strategy: "random",
+      count: missedIds.length,
+      custom_word_ids: missedIds,
+    });
+  });
+
+  $("newSessionBtn").addEventListener("click", () => {
+    $("practiceSummary").classList.add("hidden");
+    $("practiceSetup").classList.remove("hidden");
+    refreshStats();
+  });
+
+  $("summaryExportExcelBtn").addEventListener("click", () => triggerFileExport("excel"));
+
+  // Global keyboard shortcuts during active quiz
+  document.addEventListener("keydown", (e) => {
+    const isActive =
+      !$("practiceActive").classList.contains("hidden") &&
+      $("tab-practice").classList.contains("active");
+    if (!isActive) return;
+
+    if (e.altKey && (e.key === "p" || e.key === "P")) {
+      e.preventDefault();
+      $("playAudioBtn").click();
+      return;
+    }
+    if (e.altKey && (e.key === "r" || e.key === "R")) {
+      e.preventDefault();
+      $("playSlowBtn").click();
+      return;
+    }
+    if (e.altKey && (e.key === "h" || e.key === "H")) {
+      e.preventDefault();
+      handleShowAnswer();
+      return;
+    }
+
+    const tag = (document.activeElement?.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+      return;
+    }
+
+    if (e.code === "Space") {
+      e.preventDefault();
+      $("playAudioBtn").click();
+    } else if (e.key === "r" || e.key === "R") {
+      e.preventDefault();
+      $("playSlowBtn").click();
+    } else if (e.key === "Enter" && state.wordState.revealed) {
+      e.preventDefault();
+      advanceToNextWord();
+    }
+  });
+}
 
 /* ==================== WORD BANK TAB ==================== */
 function initWordBank() {
@@ -326,16 +1010,23 @@ function initWordBank() {
   $("wbPrevBtnBottom").addEventListener("click", goPrevPage);
   $("wbNextBtnBottom").addEventListener("click", goNextPage);
 
+  $("wbQuizFilteredBtn").addEventListener("click", () => {
+    startSession({
+      level: state.wb.level === "All" ? "All 2027" : state.wb.level,
+      status_filter: state.wb.status,
+      q: state.wb.q || null,
+      strategy: "untested_first",
+      count: 25,
+    });
+  });
+
   $("openImportModalBtn").addEventListener("click", () => $("importModal").classList.remove("hidden"));
   $("closeImportModal").addEventListener("click", () => $("importModal").classList.add("hidden"));
   $("submitImportBtn").addEventListener("click", submitImportWords);
 }
 
-async function fetchWordDetail(wordId) {
-  if (state.wordCache.has(wordId)) return state.wordCache.get(wordId);
-  const detail = await api(`/api/words/${wordId}`);
-  state.wordCache.set(wordId, detail);
-  return detail;
+async function fetchWordDetailCached(wordId) {
+  return fetchWordDetail(wordId);
 }
 
 function updateRowReviewedDOM(wordId, isReviewed) {
@@ -411,12 +1102,13 @@ async function loadWordBank() {
 
   const tbody = $("wbTableBody");
   if (!res.items.length) {
-    tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center; padding: 24px;">No words match the selected filters.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" class="muted" style="text-align:center; padding: 24px;">No words match the selected filters.</td></tr>`;
     return;
   }
 
   tbody.innerHTML = res.items
     .map((w) => {
+      const score27 = w.total_2027 > 0 ? `${w.correct_2027}/${w.total_2027} (${pctText(w.accuracy_2027)})` : "Untested";
       const scorePast = w.total_hist > 0 ? `${w.correct_hist}/${w.total_hist} (${pctText(w.accuracy_hist)})` : "—";
       return `
         <tr data-word-id="${w.id}" class="${w.is_reviewed ? "row-reviewed" : ""}">
@@ -439,6 +1131,7 @@ async function loadWordBank() {
             ${w.is_new_2027 ? '<span class="badge badge-new" style="margin-left:6px">New</span>' : ""}
           </td>
           <td><span class="badge ${levelBadgeClass(w.level)}">${escapeHtml(w.level)}</span></td>
+          <td>${score27}</td>
           <td class="${w.total_hist > 0 && w.correct_hist < w.total_hist ? "counter-bad" : ""}">${scorePast}</td>
           <td class="small muted">${escapeHtml(w.notes || "")}</td>
           <td>
@@ -468,7 +1161,7 @@ window.quickPlayWord = async (wordId, wordText) => {
     setWordReviewed(wordId, true);
   }
   try {
-    const detail = await fetchWordDetail(wordId);
+    const detail = await fetchWordDetailCached(wordId);
     playWordAudio(detail, false);
   } catch {
     speakTextTTS(wordText);
@@ -492,7 +1185,6 @@ window.openWordModal = async (wordId) => {
   const w = await api(`/api/words/${wordId}`);
   state.wordCache.set(wordId, w);
 
-  // Opening/viewing the word definition automatically checks it as Reviewed
   if (!w.is_reviewed) {
     w.is_reviewed = true;
     setWordReviewed(wordId, true);
@@ -596,20 +1288,39 @@ window.openWordModal = async (wordId) => {
         <button class="btn btn-secondary btn-sm" id="modalSaveNoteBtn">Save Note</button>
       </div>
     </div>
-    <div>
-      <h3>2024–25 History (${w.correct_hist}/${w.total_hist})</h3>
-      ${
-        w.historical_attempts?.length
-          ? w.historical_attempts
-              .map(
-                (h) =>
-                  `<div class="small">${escapeHtml(h.test_date)} (${escapeHtml(h.sheet_name)}): <b class="${
-                    h.correct ? "counter-good" : "counter-bad"
-                  }">${h.correct ? "✓" : "✗"}</b></div>`
-              )
-              .join("")
-          : '<div class="muted small">Not tested in 2024–25</div>'
-      }
+    <div class="two-col">
+      <div>
+        <h3>2027 Practice (${w.correct_2027}/${w.total_2027})</h3>
+        ${
+          w.attempts?.length
+            ? w.attempts
+                .map(
+                  (a) =>
+                    `<div class="small">${escapeHtml(a.session_date)}: <b class="${
+                      a.correct ? "counter-good" : "counter-bad"
+                    }">${a.correct ? "✓ Correct" : "✗ Missed"}</b> ${
+                      a.mistake_note ? "— " + escapeHtml(a.mistake_note) : ""
+                    }</div>`
+                )
+                .join("")
+            : '<div class="muted small">None yet</div>'
+        }
+      </div>
+      <div>
+        <h3>2024–25 History (${w.correct_hist}/${w.total_hist})</h3>
+        ${
+          w.historical_attempts?.length
+            ? w.historical_attempts
+                .map(
+                  (h) =>
+                    `<div class="small">${escapeHtml(h.test_date)} (${escapeHtml(h.sheet_name)}): <b class="${
+                      h.correct ? "counter-good" : "counter-bad"
+                    }">${h.correct ? "✓" : "✗"}</b></div>`
+                )
+                .join("")
+            : '<div class="muted small">Not tested in 2024–25</div>'
+        }
+      </div>
     </div>
   `;
 
@@ -677,13 +1388,24 @@ async function submitImportWords() {
 /* ==================== PROGRESS TAB ==================== */
 function renderProgressTab() {
   if (!state.stats) return;
-  const ov = state.stats.overall || { total_words: 0, reviewed_count: 0, unreviewed_count: 0, reviewed_pct: 0 };
+  const ov = state.stats.overall || {
+    total_words: 0,
+    reviewed_count: 0,
+    unreviewed_count: 0,
+    reviewed_pct: 0,
+    unique_tested: 0,
+    accuracy: null,
+  };
   const ovPct = Math.round((ov.reviewed_pct || 0) * 100);
   $("overallProgressCard").innerHTML = `
     <div class="overall-top">
       <div>
         <h2>Overall 2027 Coverage</h2>
-        <div class="muted small"><b>${ov.reviewed_count.toLocaleString()}</b> of <b>${ov.total_words.toLocaleString()}</b> words reviewed · <b>${ov.unreviewed_count.toLocaleString()}</b> remaining</div>
+        <div class="muted small">
+          <b>${ov.reviewed_count.toLocaleString()}</b> of <b>${ov.total_words.toLocaleString()}</b> words reviewed
+          · <b>${ov.unreviewed_count.toLocaleString()}</b> remaining
+          · <b>${(ov.unique_tested || 0).toLocaleString()}</b> quizzed (${pctText(ov.accuracy)} accuracy)
+        </div>
       </div>
       <div class="overall-pct">${ovPct}%</div>
     </div>
@@ -706,7 +1428,8 @@ function renderProgressTab() {
           <div class="level-card-metrics">
             <div><b>${l.reviewed_count.toLocaleString()} / ${l.total_words.toLocaleString()}</b><span class="muted">Reviewed</span></div>
             <div><b>${pct}%</b><span class="muted">Complete</span></div>
-            <div><b>${l.unreviewed_count.toLocaleString()}</b><span class="muted">Remaining</span></div>
+            <div><b>${(l.unique_tested || 0).toLocaleString()}</b><span class="muted">Practiced</span></div>
+            <div><b>${pctText(l.accuracy)}</b><span class="muted">Accuracy</span></div>
           </div>
         </div>`;
     })
@@ -714,7 +1437,7 @@ function renderProgressTab() {
 
   const h = state.stats.history || {};
   $("pastHistorySummary").innerHTML = `
-    <p>Imported from <b>Spelling Bee Test.xlsx</b> (2024 & 2025 sheets):</p>
+    <p>Imported from <b>Spelling Bee Test.xlsx</b> (2024 &amp; 2025 sheets):</p>
     <ul class="definition-list">
       <li><b>${(h.total_attempts || 0).toLocaleString()}</b> total past attempts logged</li>
       <li><b>${pctText(h.accuracy)}</b> historical accuracy</li>
@@ -724,12 +1447,95 @@ function renderProgressTab() {
   `;
 }
 
+async function loadSessionsList() {
+  const sessions = await api("/api/sessions");
+  const wrap = $("sessionsListWrap");
+  if (!sessions.length) {
+    wrap.innerHTML = `<p class="muted">No 2027 practice sessions recorded yet. Start one on the Practice tab!</p>`;
+    return;
+  }
+  wrap.innerHTML = sessions
+    .map(
+      (s) => `
+      <div class="session-row" onclick="toggleSessionDetail(${s.id}, this)">
+        <div class="session-row-head">
+          <div>
+            <b>${escapeHtml(s.title)}</b>
+            <div class="muted small">${escapeHtml(s.session_date)} · ${escapeHtml(s.strategy)}</div>
+          </div>
+          <div class="session-row-right">
+            <div>
+              <b>${s.correct_count || 0}/${s.tested_count || 0}</b>
+              <span class="muted small">(${pctText(s.accuracy)})</span>
+            </div>
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm btn-delete-session"
+              data-title="${escapeHtml(s.title)}"
+              data-count="${s.tested_count || 0}"
+              title="Delete this session and its attempts"
+              onclick="deleteSession(event, ${s.id}, this)"
+            >🗑 Delete</button>
+          </div>
+        </div>
+        <div class="session-row-detail hidden"></div>
+      </div>`
+    )
+    .join("");
+}
+
+window.deleteSession = async (ev, sessionId, btnEl) => {
+  ev.stopPropagation();
+  const title = btnEl?.dataset?.title || "this session";
+  const count = Number(btnEl?.dataset?.count || 0);
+  if (
+    !window.confirm(
+      `Delete "${title}" (${count} attempt${count === 1 ? "" : "s"})? This will remove its 2027 practice scores and cannot be undone.`
+    )
+  ) {
+    return;
+  }
+  try {
+    await api(`/api/sessions/${sessionId}`, { method: "DELETE" });
+    state.wordCache.clear();
+    await Promise.all([refreshStats(), loadSessionsList()]);
+    if (state.wb.items.length > 0) {
+      loadWordBank();
+    }
+    showToast("Session deleted");
+  } catch (err) {
+    showToast(err.message);
+  }
+};
+
+window.toggleSessionDetail = async (sessionId, rowEl) => {
+  const detailEl = rowEl.querySelector(".session-row-detail");
+  if (!detailEl.classList.contains("hidden")) {
+    detailEl.classList.add("hidden");
+    return;
+  }
+  detailEl.classList.remove("hidden");
+  detailEl.innerHTML = '<span class="muted small">Loading...</span>';
+  const data = await api(`/api/sessions/${sessionId}`);
+  if (!data.attempts.length) {
+    detailEl.innerHTML = '<span class="muted small">No words scored in this session.</span>';
+    return;
+  }
+  detailEl.innerHTML = data.attempts
+    .map(
+      (a) =>
+        `<span class="badge ${a.correct ? "badge-two" : "badge-past-miss"}" title="${escapeHtml(
+          a.mistake_note || ""
+        )}">${a.correct ? "✓" : "✗"} ${escapeHtml(a.word)}</span>`
+    )
+    .join("");
+};
+
 window.jumpToLevel = (level) => {
   state.wb.level = level;
   state.wb.offset = 0;
   $("wbLevelFilter").value = level;
   switchTab("wordbank");
-  loadWordBank();
 };
 
 /* ==================== SETTINGS TAB ==================== */
@@ -827,6 +1633,8 @@ function updateCacheStatsDisplay() {
 
 /* ==================== BOOT ==================== */
 async function boot() {
+  initSetupControls();
+  initPracticeActionControls();
   initWordBank();
   initSettingsControls();
 
@@ -836,7 +1644,6 @@ async function boot() {
 
   await loadSettings();
   await refreshStats();
-  await loadWordBank();
   updateCacheStatsDisplay();
 }
 
