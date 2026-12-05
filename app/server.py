@@ -134,7 +134,8 @@ def api_get_word(word_id: int, fetch_mw: bool = True) -> dict[str, Any]:
             raise HTTPException(status_code=404, detail="Word not found")
         mw = get_or_fetch_mw_data(conn, word_id, word["word"], force=False) if fetch_mw else None
         if mw and mw.get("has_audio"):
-            mw["audio_url"] = f"/api/audio/{word_id}"
+            fn = mw.get("audio_filename")
+            mw["audio_url"] = f"/api/audio/{word_id}?f={fn}" if fn else f"/api/audio/{word_id}"
         else:
             if mw:
                 mw["audio_url"] = None
@@ -150,7 +151,12 @@ def api_refresh_word_mw(word_id: int) -> dict[str, Any]:
             raise HTTPException(status_code=404, detail="Word not found")
         mw = get_or_fetch_mw_data(conn, word_id, word["word"], force=True)
         if mw:
-            mw["audio_url"] = f"/api/audio/{word_id}" if mw.get("has_audio") else None
+            fn = mw.get("audio_filename")
+            mw["audio_url"] = (
+                (f"/api/audio/{word_id}?f={fn}" if fn else f"/api/audio/{word_id}")
+                if mw.get("has_audio")
+                else None
+            )
         word["mw"] = mw
         return word
 
@@ -272,6 +278,15 @@ def api_complete_session(session_id: int) -> dict[str, Any]:
         if not row:
             raise HTTPException(status_code=404, detail="Session not found")
         return dict(row)
+
+
+@app.delete("/api/sessions/{session_id}")
+def api_delete_session(session_id: int) -> dict[str, Any]:
+    with db_session() as conn:
+        cur = conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Session not found")
+        return {"deleted": True, "id": session_id}
 
 
 @app.post("/api/attempts")

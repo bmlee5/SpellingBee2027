@@ -738,6 +738,20 @@ kbd {
   align-items: center;
   gap: 10px;
 }
+.session-row-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.btn-delete-session {
+  color: var(--muted);
+}
+.btn-delete-session:hover {
+  color: var(--red);
+  background: var(--red-soft);
+  border-color: var(--red);
+}
 .session-row-detail {
   margin-top: 10px;
   padding-top: 10px;

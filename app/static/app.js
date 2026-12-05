@@ -794,7 +794,7 @@ window.openWordModal = async (wordId) => {
       </div>
       <div>
         <span class="stage-label">Definitions</span>
-        ${defs.length ? `<ol class="definition-list">${defs.map((d) => `<li>${escapeHtml(d)}</li>`).join("")}</ol>` : '<div class="muted small">No definitions cached.</div>'}
+        ${defs.length ? `<ol id="modalDefinitions" class="definition-list">${defs.map((d, idx) => `<li>${escapeHtml(d)} <button type="button" class="speak-mini-btn" data-def-idx="${idx}" title="Read definition aloud">🔊</button></li>`).join("")}</ol>` : '<div class="muted small">No definitions cached.</div>'}
       </div>
       ${w.word_story ? `<details class="story-details"><summary>📖 Word Story</summary><div class="story-body">${escapeHtml(w.word_story)}</div></details>` : ""}
     </div>
@@ -818,6 +818,11 @@ window.openWordModal = async (wordId) => {
   `;
 
   $("modalPlayBtn").addEventListener("click", () => playWordAudio(w, false));
+  $("modalBody")
+    .querySelectorAll("#modalDefinitions .speak-mini-btn")
+    .forEach((btn) => {
+      btn.addEventListener("click", () => speakTextTTS(defs[Number(btn.dataset.defIdx)]));
+    });
   $("modalSaveNoteBtn").addEventListener("click", async () => {
     const val = $("modalNoteInput").value;
     await api(`/api/words/${w.id}`, { method: "PATCH", body: JSON.stringify({ notes: val }) });
@@ -899,9 +904,19 @@ async function loadSessionsList() {
             <b>${escapeHtml(s.title)}</b>
             <div class="muted small">${escapeHtml(s.session_date)} · ${escapeHtml(s.strategy)}</div>
           </div>
-          <div>
-            <b>${s.correct_count || 0}/${s.tested_count || 0}</b>
-            <span class="muted small">(${pctText(s.accuracy)})</span>
+          <div class="session-row-right">
+            <div>
+              <b>${s.correct_count || 0}/${s.tested_count || 0}</b>
+              <span class="muted small">(${pctText(s.accuracy)})</span>
+            </div>
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm btn-delete-session"
+              data-title="${escapeHtml(s.title)}"
+              data-count="${s.tested_count || 0}"
+              title="Delete this session and its attempts"
+              onclick="deleteSession(event, ${s.id}, this)"
+            >🗑 Delete</button>
           </div>
         </div>
         <div class="session-row-detail hidden"></div>
@@ -909,6 +924,30 @@ async function loadSessionsList() {
     )
     .join("");
 }
+
+window.deleteSession = async (ev, sessionId, btnEl) => {
+  ev.stopPropagation();
+  const title = btnEl?.dataset?.title || "this session";
+  const count = Number(btnEl?.dataset?.count || 0);
+  if (
+    !window.confirm(
+      `Delete "${title}" (${count} attempt${count === 1 ? "" : "s"})? This will remove its 2027 progress and cannot be undone.`
+    )
+  ) {
+    return;
+  }
+  try {
+    await api(`/api/sessions/${sessionId}`, { method: "DELETE" });
+    state.wordCache.clear();
+    await Promise.all([refreshStats(), loadSessionsList()]);
+    if (state.wb.items.length > 0) {
+      loadWordBank();
+    }
+    showToast("Session deleted");
+  } catch (err) {
+    showToast(err.message);
+  }
+};
 
 window.toggleSessionDetail = async (sessionId, rowEl) => {
   const detailEl = rowEl.querySelector(".session-row-detail");

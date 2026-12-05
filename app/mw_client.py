@@ -124,44 +124,167 @@ def _extract_examples(entry: dict[str, Any], limit: int = 3) -> list[str]:
     return examples[:limit]
 
 
-def _pick_best_entry(entries: list[dict[str, Any]], target_word: str) -> dict[str, Any] | None:
+def _norm_mw_text(text: str) -> str:
+    """Normalize Merriam-Webster headwords/forms for exact comparison."""
+    cleaned = text.replace("*", "").replace("’", "'")
+    cleaned = _strip_accents(cleaned).lower()
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _word_count(text: str) -> int:
+    norm = _norm_mw_text(text)
+    return len(norm.split()) if norm else 0
+
+
+def _prs_quality(prs: list[dict[str, Any]]) -> tuple[int, int]:
+    has_audio = 1 if any((p.get("sound") or {}).get("audio") for p in prs) else 0
+    has_phonetic = 1 if any(p.get("mw") for p in prs) else 0
+    return has_audio, has_phonetic
+
+
+def _find_exact_form_in_entry(entry: dict[str, Any], norm_target: str) -> dict[str, Any] | None:
+    """Find the best exact form match for norm_target inside an MW v3 entry."""
+    hwi = entry.get("hwi") or {}
+    hwi_hw = hwi.get("hw") or ""
+    hwi_prs = list(hwi.get("prs") or [])
+    hwi_wc = _word_count(hwi_hw)
+    entry_fl = entry.get("fl") or ""
+
+    candidates: list[dict[str, Any]] = []
+
+    def add_candidate(kind: str, rank: int, raw_form: str, prs: list[dict[str, Any]], fl: str) -> None:
+        if raw_form and _norm_mw_text(raw_form) == norm_target:
+            candidates.append(
+                {
+                    "kind": kind,
+                    "rank": rank,
+                    "raw_form": raw_form,
+                    "prs": prs,
+                    "fl": fl,
+                }
+            )
+
+    # 1. Primary headword
+    add_candidate("hw", 5, hwi_hw, hwi_prs, entry_fl)
+
+    # 2. Alternate headwords
+    for ahw in entry.get("ahws") or []:
+        ahw_hw = ahw.get("hw") or ""
+        ahw_prs = list(ahw.get("prs") or [])
+        if not ahw_prs and hwi_hw and _word_count(ahw_hw) == hwi_wc:
+            ahw_prs = list(hwi_prs)
+        add_candidate("ahw", 4, ahw_hw, ahw_prs, entry_fl)
+
+    # 3. Undefined run-ons (derived forms like recriminatory under recrimination)
+    for uro in entry.get("uros") or []:
+        ure = uro.get("ure") or ""
+        uro_prs = list(uro.get("prs") or [])
+        uro_wc = _word_count(ure)
+        uro_fl = uro.get("fl") or entry_fl
+        add_candidate("uro", 3, ure, uro_prs, uro_fl)
+
+        for vr in uro.get("vrs") or []:
+            va = vr.get("va") or ""
+            vr_prs = list(vr.get("prs") or [])
+            if not vr_prs and ure and _word_count(va) == uro_wc:
+                vr_prs = list(uro_prs)
+            add_candidate("uro", 3, va, vr_prs, uro_fl)
+
+        for inf in uro.get("ins") or []:
+            inf_text = inf.get("if") or ""
+            inf_prs = list(inf.get("prs") or [])
+            add_candidate("uro", 3, inf_text, inf_prs, uro_fl)
+
+    # 4. Inflections (use ONLY inflection-specific prs; never inherit singular/base audio)
+    for inf in entry.get("ins") or []:
+        inf_text = inf.get("if") or ""
+        inf_prs = list(inf.get("prs") or [])
+        add_candidate("ins", 2, inf_text, inf_prs, entry_fl)
+
+    # 5. Entry-level variants (inherit hwi prs only when word count matches)
+    for vr in entry.get("vrs") or []:
+        va = vr.get("va") or ""
+        vr_prs = list(vr.get("prs") or [])
+        if not vr_prs and hwi_hw and _word_count(va) == hwi_wc:
+            vr_prs = list(hwi_prs)
+        add_candidate("vr", 2, va, vr_prs, entry_fl)
+
+    # 6. Defined run-ons
+    for dro in entry.get("dros") or []:
+        drp = dro.get("drp") or ""
+        dro_prs = list(dro.get("prs") or [])
+        add_candidate("dro", 1, drp, dro_prs, entry_fl)
+
+    if not candidates:
+        return None
+
+    best_cand = candidates[0]
+    best_score = (*_prs_quality(best_cand["prs"]), best_cand["rank"])
+    for cand in candidates[1:]:
+        score = (*_prs_quality(cand["prs"]), cand["rank"])
+        if score > best_score:
+            best_cand = cand
+            best_score = score
+    return best_cand
+
+
+def _pick_best_entry(
+    entries: list[dict[str, Any]],
+    target_word: str,
+) -> tuple[dict[str, Any], dict[str, Any] | None] | None:
     if not entries:
         return None
-    norm_target = _strip_accents(target_word.lower()).replace("’", "'")
-    # Prefer exact headword match (stripping MW '*' syllable markers)
+    norm_target = _norm_mw_text(target_word)
+
+    best_entry: dict[str, Any] | None = None
+    best_match: dict[str, Any] | None = None
+    best_score: tuple[int, int, int, int] | None = None
+
     for e in entries:
-        hw = e.get("hwi", {}).get("hw", "").replace("*", "")
-        if _strip_accents(hw.lower()) == norm_target:
-            return e
-    # Next prefer entries that actually have audio or shortdef
+        match = _find_exact_form_in_entry(e, norm_target)
+        if not match:
+            continue
+        has_audio, has_phonetic = _prs_quality(match["prs"])
+        has_def = 1 if e.get("shortdef") else 0
+        score = (has_audio, has_def, has_phonetic, match["rank"])
+        if best_score is None or score > best_score:
+            best_entry = e
+            best_match = match
+            best_score = score
+
+    if best_entry is not None:
+        return best_entry, best_match
+
+    # No exact form match; fall back to first entry with definitions (omit mismatched audio later)
     for e in entries:
-        if e.get("shortdef") or e.get("hwi", {}).get("prs"):
-            return e
-    return entries[0]
+        if e.get("shortdef"):
+            return e, None
+    return entries[0], None
 
 
-def _parse_entry(entry: dict[str, Any], source: str) -> dict[str, Any]:
-    hwi = entry.get("hwi", {})
-    hw = hwi.get("hw", "")
-    syllables = hw.replace("*", "·") if hw else ""
-
-    prs_list = list(hwi.get("prs", []) or [])
-    for vr in entry.get("vrs", []) or []:
-        for p in vr.get("prs", []) or []:
-            prs_list.append(p)
-
+def _parse_entry(
+    entry: dict[str, Any],
+    source: str,
+    match: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     phonetics: list[str] = []
     audio_filename: str | None = None
-    for p in prs_list:
-        mw_pron = p.get("mw")
-        if mw_pron and mw_pron not in phonetics:
-            phonetics.append(mw_pron)
-        sound = p.get("sound") or {}
-        if not audio_filename and sound.get("audio"):
-            audio_filename = sound["audio"]
+    syllables = ""
+
+    if match is not None:
+        raw_form = match.get("raw_form") or ""
+        syllables = raw_form.replace("*", "·") if raw_form else ""
+        for p in match.get("prs") or []:
+            mw_pron = p.get("mw")
+            if mw_pron and mw_pron not in phonetics:
+                phonetics.append(mw_pron)
+            sound = p.get("sound") or {}
+            if not audio_filename and sound.get("audio"):
+                audio_filename = sound["audio"]
 
     phonetic = phonetics[0] if phonetics else ""
     alt_phonetics = phonetics[1:] if len(phonetics) > 1 else []
+    part_of_speech = (match.get("fl") if match and match.get("fl") else entry.get("fl")) or ""
 
     et_parts: list[str] = []
     for item in entry.get("et", []) or []:
@@ -179,11 +302,12 @@ def _parse_entry(entry: dict[str, Any], source: str) -> dict[str, Any]:
         "phonetic": phonetic,
         "alt_phonetics": alt_phonetics,
         "syllables": syllables,
-        "part_of_speech": entry.get("fl") or "",
+        "part_of_speech": part_of_speech,
         "etymology": etymology,
         "definitions": definitions,
         "examples": examples,
         "audio_filename": audio_filename,
+        "exact_match": match is not None,
     }
 
 
@@ -251,13 +375,26 @@ def get_or_fetch_mw_data(
     if not col_key and not med_key:
         return None
 
-    # Candidate query variants (handles slash entries like fractur/fraktur and accented words)
+    # Candidate query variants (handles slash entries like fractur/fraktur, accents, and curly apostrophes)
     variants = [word_text]
     if "/" in word_text:
         variants = [p.strip() for p in word_text.split("/") if p.strip()]
-    stripped = _strip_accents(variants[0])
-    if stripped not in variants:
-        variants.append(stripped)
+    base_variant = variants[0]
+    for alt in (
+        _strip_accents(base_variant),
+        base_variant.replace("’", "'"),
+        _strip_accents(base_variant.replace("’", "'")),
+    ):
+        if alt and alt not in variants:
+            variants.append(alt)
+
+    def _parsed_score(item: dict[str, Any]) -> tuple[int, int, int, int]:
+        return (
+            1 if (item.get("exact_match") and item.get("audio_filename")) else 0,
+            1 if item.get("exact_match") else 0,
+            1 if item.get("definitions") else 0,
+            1 if item.get("phonetic") else 0,
+        )
 
     parsed: dict[str, Any] | None = None
 
@@ -265,35 +402,48 @@ def get_or_fetch_mw_data(
         if col_key:
             try:
                 entries = _query_mw_endpoint("collegiate", candidate, col_key)
-                best = _pick_best_entry(entries, candidate)
-                if best:
-                    parsed = _parse_entry(best, "collegiate")
-                    break
+                picked = _pick_best_entry(entries, candidate)
+                if picked:
+                    best, match = picked
+                    cand_parsed = _parse_entry(best, "collegiate", match)
+                    if parsed is None or _parsed_score(cand_parsed) > _parsed_score(parsed):
+                        parsed = cand_parsed
+                    if parsed.get("exact_match") and parsed.get("audio_filename"):
+                        break
             except Exception:
                 pass
         if med_key:
             try:
                 entries = _query_mw_endpoint("medical", candidate, med_key)
-                best = _pick_best_entry(entries, candidate)
-                if best:
-                    parsed = _parse_entry(best, "medical")
-                    break
+                picked = _pick_best_entry(entries, candidate)
+                if picked:
+                    best, match = picked
+                    med_parsed = _parse_entry(best, "medical", match)
+                    if (
+                        parsed is not None
+                        and parsed.get("source") == "collegiate"
+                        and parsed.get("exact_match")
+                        and parsed.get("definitions")
+                        and not parsed.get("audio_filename")
+                        and med_parsed.get("exact_match")
+                        and med_parsed.get("audio_filename")
+                    ):
+                        parsed["audio_filename"] = med_parsed["audio_filename"]
+                        if not parsed.get("phonetic") and med_parsed.get("phonetic"):
+                            parsed["phonetic"] = med_parsed["phonetic"]
+                            parsed["alt_phonetics"] = med_parsed["alt_phonetics"]
+                        if not parsed.get("syllables") and med_parsed.get("syllables"):
+                            parsed["syllables"] = med_parsed["syllables"]
+                        parsed["exact_match"] = True
+                        break
+                    if parsed is None or _parsed_score(med_parsed) > _parsed_score(parsed):
+                        parsed = med_parsed
+                    if not parsed.get("definitions") and med_parsed.get("definitions"):
+                        parsed["definitions"] = med_parsed["definitions"]
+                    if parsed.get("exact_match") and parsed.get("audio_filename"):
+                        break
             except Exception:
                 pass
-
-    # If Collegiate returned an entry WITHOUT audio, check Medical for audio/extra defs
-    if parsed and parsed["source"] == "collegiate" and not parsed["audio_filename"] and med_key:
-        try:
-            entries = _query_mw_endpoint("medical", variants[0], med_key)
-            best = _pick_best_entry(entries, variants[0])
-            if best:
-                med_parsed = _parse_entry(best, "medical")
-                if med_parsed["audio_filename"]:
-                    parsed["audio_filename"] = med_parsed["audio_filename"]
-                if not parsed["definitions"] and med_parsed["definitions"]:
-                    parsed["definitions"] = med_parsed["definitions"]
-        except Exception:
-            pass
 
     if not parsed:
         parsed = {
