@@ -637,6 +637,10 @@ kbd {
   align-items: center;
   margin-bottom: 10px;
 }
+.wb-meta-bottom {
+  margin-top: 12px;
+  margin-bottom: 0;
+}
 .pagination-controls { display: flex; align-items: center; gap: 8px; }
 
 .table-wrap { overflow-x: auto; }

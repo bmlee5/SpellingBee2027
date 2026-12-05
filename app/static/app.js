@@ -675,16 +675,24 @@ function initWordBank() {
     loadWordBank();
   });
 
-  $("wbPrevBtn").addEventListener("click", () => {
+  async function goPrevPage() {
+    if (state.wb.offset <= 0) return;
     state.wb.offset = Math.max(0, state.wb.offset - state.wb.limit);
-    loadWordBank();
-  });
-  $("wbNextBtn").addEventListener("click", () => {
-    if (state.wb.offset + state.wb.limit < state.wb.total) {
-      state.wb.offset += state.wb.limit;
-      loadWordBank();
-    }
-  });
+    await loadWordBank();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function goNextPage() {
+    if (state.wb.offset + state.wb.limit >= state.wb.total) return;
+    state.wb.offset += state.wb.limit;
+    await loadWordBank();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  $("wbPrevBtn").addEventListener("click", goPrevPage);
+  $("wbNextBtn").addEventListener("click", goNextPage);
+  $("wbPrevBtnBottom").addEventListener("click", goPrevPage);
+  $("wbNextBtnBottom").addEventListener("click", goNextPage);
 
   $("wbQuizFilteredBtn").addEventListener("click", () => {
     startSession({
@@ -716,10 +724,20 @@ async function loadWordBank() {
 
   const start = res.total === 0 ? 0 : state.wb.offset + 1;
   const end = Math.min(res.total, state.wb.offset + res.items.length);
-  $("wbCountInfo").textContent = `Showing ${start}–${end} of ${res.total} words`;
-  $("wbPageInfo").textContent = `Page ${Math.floor(state.wb.offset / state.wb.limit) + 1}`;
-  $("wbPrevBtn").disabled = state.wb.offset === 0;
-  $("wbNextBtn").disabled = end >= res.total;
+  const countText = `Showing ${start}–${end} of ${res.total} words`;
+  const pageText = `Page ${Math.floor(state.wb.offset / state.wb.limit) + 1}`;
+  const prevDisabled = state.wb.offset === 0;
+  const nextDisabled = end >= res.total;
+
+  $("wbCountInfo").textContent = countText;
+  $("wbPageInfo").textContent = pageText;
+  $("wbPrevBtn").disabled = prevDisabled;
+  $("wbNextBtn").disabled = nextDisabled;
+
+  $("wbCountInfoBottom").textContent = countText;
+  $("wbPageInfoBottom").textContent = pageText;
+  $("wbPrevBtnBottom").disabled = prevDisabled;
+  $("wbNextBtnBottom").disabled = nextDisabled;
 
   const tbody = $("wbTableBody");
   tbody.innerHTML = res.items

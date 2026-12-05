@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spelling Bee 2027 · Study Companion</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-hex" aria-hidden="true">🐝</span>
+        <div>
+          <div class="brand-title">Spelling Bee 2027</div>
+          <div class="brand-sub">Student Study Companion</div>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" role="tablist">
+        <button class="nav-tab active" data-tab="wordbank" role="tab">Word Bank</button>
+        <button class="nav-tab" data-tab="progress" role="tab">Progress</button>
+        <button class="nav-tab" data-tab="settings" role="tab">Settings</button>
+      </nav>
+
+      <div class="topbar-status">
+        <span id="mwStatusPill" class="status-pill status-warn" title="Configure Merriam-Webster API keys in Settings">
+          Speech Fallback
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ==================== WORD BANK TAB ==================== -->
+    <section id="tab-wordbank" class="tab-panel active">
+      <div class="card">
+        <div class="wb-toolbar">
+          <div class="wb-filters">
+            <input type="search" id="wbSearch" class="input" placeholder="Search word or note..." />
+            <select id="wbLevelFilter" class="select">
+              <option value="All">All Levels</option>
+              <option value="One Bee">One Bee</option>
+              <option value="Two Bee">Two Bee</option>
+              <option value="Three Bee">Three Bee</option>
+              <option value="New 2027">New 2027</option>
+              <option value="School" id="wbSchoolOption" class="hidden">School List</option>
+            </select>
+            <select id="wbStatusFilter" class="select">
+              <option value="all">All Statuses</option>
+              <option value="not_reviewed">Not Reviewed</option>
+              <option value="reviewed">Reviewed</option>
+              <option value="missed_past">Missed in 2024–25</option>
+              <option value="starred">Starred Only</option>
+            </select>
+          </div>
+          <div class="wb-actions">
+            <button id="openImportModalBtn" class="btn btn-secondary">+ Import School / Custom List</button>
+          </div>
+        </div>
+
+        <div id="wbAlphaBar" class="alpha-bar"></div>
+
+        <div class="wb-meta-line">
+          <div class="wb-meta-left">
+            <span id="wbCountInfo" class="muted">Loading words...</span>
+            <span id="wbReviewedSummary" class="wb-reviewed-pill"></span>
+          </div>
+          <div class="pagination-controls">
+            <button id="wbPrevBtn" class="btn btn-ghost btn-sm">← Prev</button>
+            <span id="wbPageInfo" class="muted small"></span>
+            <button id="wbNextBtn" class="btn btn-ghost btn-sm">Next →</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width: 82px;">Reviewed</th>
+                <th style="width: 36px;">★</th>
+                <th>Word</th>
+                <th>Level</th>
+                <th>2024–25 History</th>
+                <th>Notes</th>
+                <th style="width: 115px;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="wbTableBody"></tbody>
+          </table>
+        </div>
+
+        <div class="wb-meta-line wb-meta-bottom">
+          <span id="wbCountInfoBottom" class="muted"></span>
+          <div class="pagination-controls">
+            <button id="wbPrevBtnBottom" class="btn btn-ghost btn-sm">← Prev</button>
+            <span id="wbPageInfoBottom" class="muted small"></span>
+            <button id="wbNextBtnBottom" class="btn btn-ghost btn-sm">Next →</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== PROGRESS TAB ==================== -->
+    <section id="tab-progress" class="tab-panel">
+      <div class="progress-header-row">
+        <div>
+          <h1>2027 Study Progress</h1>
+          <p class="muted">Track how many words you have reviewed across each level, and export anytime to Excel.</p>
+        </div>
+        <button type="button" id="progressExportExcelBtn" class="btn btn-primary">⬇ Export to Excel (.xlsx)</button>
+      </div>
+
+      <div id="overallProgressCard" class="card overall-progress-card"></div>
+
+      <div id="progressLevelCards" class="level-cards-grid"></div>
+
+      <div class="card">
+        <h2>Imported 2024–2025 History</h2>
+        <div id="pastHistorySummary" class="past-summary"></div>
+      </div>
+    </section>
+
+    <!-- ==================== SETTINGS TAB ==================== -->
+    <section id="tab-settings" class="tab-panel">
+      <div class="settings-grid">
+        <div class="card">
+          <h2>Merriam-Webster Dictionary API Keys</h2>
+          <p class="muted">
+            Provides official Scripps dictionary human audio pronunciations, phonetic respellings, parts of speech, language of origin, definitions, and example sentences.
+            Every lookup and MP3 is cached locally so repeated study never uses extra quota.
+          </p>
+
+          <div class="form-stack">
+            <div class="form-field">
+              <label for="colKeyInput">Collegiate Dictionary API Key <span class="badge badge-one">Recommended</span></label>
+              <div class="input-with-btn">
+                <input type="password" id="colKeyInput" class="input" placeholder="Paste Collegiate Dictionary key..." autocomplete="off" />
+                <button type="button" class="btn btn-ghost btn-sm toggle-vis" data-target="colKeyInput">Show</button>
+              </div>
+            </div>
+
+            <div class="form-field">
+              <label for="medKeyInput">Medical Dictionary API Key <span class="badge badge-two">Companion</span></label>
+              <div class="input-with-btn">
+                <input type="password" id="medKeyInput" class="input" placeholder="Paste Medical Dictionary key..." autocomplete="off" />
+                <button type="button" class="btn btn-ghost btn-sm toggle-vis" data-target="medKeyInput">Show</button>
+              </div>
+            </div>
+
+            <div class="btn-row">
+              <button id="saveKeysBtn" class="btn btn-primary">Save & Test Keys</button>
+            </div>
+            <div id="keyTestResult" class="test-result hidden"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Speech Fallback & Offline Pre-Cache</h2>
+          <p class="muted">Used automatically when a word isn't in Collegiate/Medical (e.g., Unabridged-only words) or if API keys aren't set yet.</p>
+
+          <div class="form-stack">
+            <div class="form-field">
+              <label for="ttsVoiceSelect">Speech Voice</label>
+              <select id="ttsVoiceSelect" class="select"></select>
+            </div>
+
+            <div class="form-field">
+              <label for="ttsRateRange">Fallback Speech Speed: <b id="ttsRateLabel">0.95x</b></label>
+              <input type="range" id="ttsRateRange" min="0.65" max="1.25" step="0.05" value="0.95" />
+            </div>
+
+            <div class="btn-row">
+              <button id="saveTtsBtn" class="btn btn-secondary">Save Speech Settings</button>
+              <button id="testTtsBtn" class="btn btn-ghost">🔊 Test Voice</button>
+            </div>
+          </div>
+
+          <hr class="divider" />
+
+          <h3>Pre-Cache Dictionary & Audio</h3>
+          <p class="muted small" id="cacheStatsText">0 words cached locally.</p>
+          <div class="btn-row">
+            <select id="prefetchLevelSelect" class="select">
+              <option value="One Bee">One Bee</option>
+              <option value="Two Bee">Two Bee</option>
+              <option value="Three Bee">Three Bee</option>
+              <option value="New 2027">New 2027</option>
+            </select>
+            <button id="prefetchBtn" class="btn btn-secondary">Pre-cache Next 50 Words</button>
+          </div>
+          <div id="prefetchResult" class="test-result hidden"></div>
+
+          <hr class="divider" />
+
+          <h3>Backup</h3>
+          <div class="btn-row">
+            <button type="button" id="settingsBackupDbBtn" class="btn btn-ghost">Download Database Backup (.db)</button>
+            <button type="button" id="settingsExportExcelBtn" class="btn btn-ghost">Export Excel Workbook (.xlsx)</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Word Detail Modal -->
+  <div id="wordModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card card">
+      <div class="modal-header">
+        <div>
+          <div class="modal-title-row">
+            <h2 id="modalWordTitle">—</h2>
+            <button id="modalStarBtn" class="star-btn" title="Star word for extra review">☆</button>
+            <button id="modalReviewedBtn" class="reviewed-toggle-btn" title="Click to toggle Reviewed status">○ Not Reviewed</button>
+          </div>
+          <div id="modalWordMeta" class="word-badges"></div>
+          <div id="modalAltSpellings" class="alt-spellings"></div>
+        </div>
+        <button id="closeWordModal" class="btn btn-ghost btn-sm">✕ Close</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Import School / Custom List Modal -->
+  <div id="importModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card card">
+      <div class="modal-header">
+        <h2>Import School / Custom Word List</h2>
+        <button id="closeImportModal" class="btn btn-ghost btn-sm">✕ Close</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted">Paste words (one per line or comma-separated)—for example, a School Spelling Bee Study List or personal practice list.</p>
+        <div class="form-stack">
+          <div class="form-field">
+            <label for="importLevelInput">Target Level Name</label>
+            <input type="text" id="importLevelInput" class="input" value="School" />
+          </div>
+          <div class="form-field">
+            <label for="importWordsTextarea">Words</label>
+            <textarea id="importWordsTextarea" class="textarea" rows="8" placeholder="Paste words here, one per line..."></textarea>
+          </div>
+          <div class="btn-row">
+            <button id="submitImportBtn" class="btn btn-primary">Import Words</button>
+          </div>
+          <div id="importResult" class="test-result hidden"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

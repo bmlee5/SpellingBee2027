@@ -1,6 +1,9 @@
-# Spelling Bee 2027 · Parent Pronouncer Console
+# Spelling Bee 2027 · Pronouncer Console & Study Companion
 
-A local web application built for parent-led oral Spelling Bee practice using the official **2027 Scripps *Words of the Champions*** study guide. Designed to simulate a real competition stage where the parent acts as the pronouncer and the student spells aloud—with one-click Merriam-Webster human audio, official stage prompts, spaced review of missed words, 2024–2025 history carry-over, and one-click Excel export.
+This repository contains two local applications built around the official **2027 Scripps *Words of the Champions*** study guide:
+
+1. **Parent Pronouncer Console** (root folder) — a local web app built for parent-led oral Spelling Bee practice, simulating a real competition stage with one-click Merriam-Webster human audio, official stage prompts, spaced review of missed words, 2024–2025 history carry-over, and one-click Excel export.
+2. **Student Study Companion** (`study_app/`) — a standalone Windows desktop app (`pywebview` + FastAPI packaged with PyInstaller) designed for independent student study, with **Word Bank** (auto-checked `Reviewed` tracking), **Progress**, and **Settings**, requiring no Python installation on the student's PC.
 
 ---
 
@@ -20,7 +23,7 @@ A local web application built for parent-led oral Spelling Bee practice using th
   - Official Bee Stage Card ready for every question (*"Definition?"*, *"Part of speech?"*, *"Language of origin?"*, *"Use it in a sentence?"*, *"Alternate pronunciations?"*).
   - Fast 1-key scoring, mistake notes, undo, skip, and automatic background pre-fetching of the next word.
 - **Word Bank & Custom List Import (`Word Bank` Tab):**
-  - Search, filter by level/status (`Untested`, `Needs Review`, `Missed in 2024–25`, `Never Tested (2024–27)`, `Starred`), star words, save parent memory notes, and import the **450-word School Spelling Bee Study List** (or any custom list).
+  - Search, filter by level/status (`Untested`, `Needs Review`, `Missed in 2024–25`, `Never Tested (2024–27)`, `Starred`), star words, save parent memory notes, navigate with top & bottom pagination (auto-scrolling back to the top on page change), and import the **450-word School Spelling Bee Study List** (or any custom list).
 - **Progress Tracking & Excel Export (`Progress` Tab & `app/exporter.py`):**
   - Per-level mastery cards, expandable session-by-session word logs, and **1-click Export to Excel (`.xlsx`)** in the date-column format with `SUM`/`COUNTIF` summary formulas.
 
@@ -48,6 +51,20 @@ SpellingBee/
 │   └── init_db.py         # Idempotent DB setup + extraction + history import
 ├── requirements.txt
 ├── start.bat              # Windows 1-click launcher
+├── study_app/             # Standalone Student Study Companion (Windows Desktop App)
+│   ├── app/
+│   │   ├── __init__.py
+│   │   ├── db.py          # Study DB schema, Reviewed tracking & stats
+│   │   ├── exporter.py    # Summary + per-level .xlsx study export
+│   │   ├── mw_client.py   # Portable Merriam-Webster v3 client & relative audio cache
+│   │   ├── paths.py       # Source vs frozen PyInstaller path resolution
+│   │   ├── server.py      # FastAPI backend & REST API
+│   │   └── static/        # Word Bank, Progress, Settings SPA
+│   ├── scripts/
+│   │   └── prepare_data.py # Populates study DB, history, cached audio & config
+│   ├── desktop.py         # Native Edge WebView2 window launcher + Save As API
+│   ├── build_windows_app.ps1 # Builds .exe, full .zip, and update-only .zip
+│   └── requirements.txt
 └── README.md
 ```
 
@@ -84,6 +101,28 @@ Then open `http://127.0.0.1:8765` in your browser.
 
 ---
 
+## Student Study Companion (`study_app/`)
+
+The `study_app/` application lets a student independently study the 2027 word list in a native Windows desktop window (`SpellingBee2027Study.exe`) without needing Python installed:
+
+- **Word Bank (Default Tab):** Filter by level (`One Bee`, `Two Bee`, `Three Bee`, `New 2027`, imported `School List`), A–Z bar, search, or status (`Not Reviewed`, `Reviewed`, `Missed in 2024–25`, `Starred Only`), with top & bottom pagination that auto-scrolls to the top on page change. Playing pronunciation or opening a word's definition automatically marks **Reviewed**, and the checkbox or modal toggle lets the student check/uncheck manually.
+- **Progress:** Displays an overall coverage bar and per-level cards with reviewed count, percentage, remaining words, 2024–2025 history summary, and Excel export.
+- **Settings:** Same Merriam-Webster API key management, speech voice/speed fallback, offline pre-caching (`Pre-cache Next 50 Words`), and `.db`/`.xlsx` backup tools.
+
+### Building the Standalone Windows App
+
+After initializing the root database (`scripts\init_db.py`), build the portable Windows distribution from `study_app\`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\study_app\build_windows_app.ps1
+```
+
+This creates an isolated `study_app\.venv`, populates `study_app\data\`, bundles `SpellingBee2027Study.exe` via PyInstaller, and outputs two archives in `study_app\dist\`:
+- **`SpellingBee2027Study.zip`** — full portable package for first-time setup on another Windows PC (extract the folder and double-click `SpellingBee2027Study.exe`; click **More info → Run anyway** if Windows SmartScreen prompts on first launch).
+- **`SpellingBee2027Study_UpdateOnly.zip`** — contains only `SpellingBee2027Study.exe`, `_internal\`, and `README.txt` (no `data\` folder). Extract over an existing installation while the app is closed to update features without overwriting the student's progress.
+
+---
+
 ## Merriam-Webster API Setup (Optional, Free)
 
 1. Register a free developer account at [dictionaryapi.com](https://dictionaryapi.com/) and request two free keys:
@@ -111,8 +150,9 @@ Then open `http://127.0.0.1:8765` in your browser.
 
 ## Privacy & Gitignore
 
-All personal data, API keys, copyrighted word-list PDFs, downloaded audio, and local databases stay strictly on your machine and are excluded from version control via `.gitignore`:
-- `data/config.json`
-- `data/spelling_bee.db*` & `data/audio_cache/`
+All personal data, API keys, copyrighted word-list PDFs, downloaded audio, build outputs, and local databases stay strictly on your machine and are excluded from version control via `.gitignore`:
+- `data/config.json` & `study_app/data/config.json`
+- `data/spelling_bee.db*`, `study_app/data/*.db*`, `data/audio_cache/`, & `study_app/data/audio_cache/`
 - `data/extracted_2027.json`
 - `SpellingBee2027.pdf` & `*.xlsx`
+- `study_app/.venv/`, `study_app/build/`, `study_app/dist/`, & `study_app/*.spec`

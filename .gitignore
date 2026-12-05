@@ -24,3 +24,14 @@ SpellingBee2027.pdf
 Thumbs.db
 desktop.ini
 *.code-workspace
+
+# Daughter's Study Companion desktop app
+study_app/.venv/
+study_app/build/
+study_app/dist/
+study_app/*.spec
+study_app/data/config.json
+study_app/data/audio_cache/
+study_app/data/*.db
+study_app/data/*.db-wal
+study_app/data/*.db-shm
