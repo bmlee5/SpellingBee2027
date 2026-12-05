@@ -1,0 +1,25 @@
+# Python virtual environment & bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Local secrets & user settings (NEVER commit live API keys)
+data/config.json
+
+# Downloaded/cached audio & local SQLite databases
+data/audio_cache/
+data/*.db
+data/*.db-wal
+data/*.db-shm
+
+# Copyrighted source PDF, extracted word list, and personal spreadsheets
+data/extracted_2027.json
+SpellingBee2027.pdf
+*.xlsx
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+desktop.ini

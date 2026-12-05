@@ -1,2 +1,118 @@
-# SpellingBee2027
-Spelling Bee Prep 2027
+# Spelling Bee 2027 · Parent Pronouncer Console
+
+A local web application built for parent-led oral Spelling Bee practice using the official **2027 Scripps *Words of the Champions*** study guide. Designed to simulate a real competition stage where the parent acts as the pronouncer and the student spells aloud—with one-click Merriam-Webster human audio, official stage prompts, spaced review of missed words, 2024–2025 history carry-over, and one-click Excel export.
+
+---
+
+## Features
+
+- **Complete 2027 Word Bank (`scripts/extract_pdf.py`):**
+  - Extracts all **3,992** unique words across **One Bee** (1,000), **Two Bee** (1,999), **Three Bee** (992), and **New 2027** (503) directly from `SpellingBee2027.pdf`, cleanly decoding FilsonPro font ligatures (`ff`, `fi`, `fl`, `ffi`, `ffl`, `fj`).
+  - Preserves alternate spellings (`OR ...*`), **84** inline PDF definitions, and all **13** full-page **Word Stories**.
+- **2024–2025 History Import (`scripts/import_history.py`):**
+  - Imports prior test attempts from `Spelling Bee Test.xlsx` and cross-references overlapping 2027 words so you immediately see past accuracy and previously missed words.
+- **Merriam-Webster Dictionary API v3 + Local Cache (`app/mw_client.py`):**
+  - Integrates **Collegiate Dictionary** and **Medical Dictionary** APIs for authentic human MP3 pronunciations, phonetic respellings, syllable breaks, parts of speech, language of origin (etymology), definitions, and example sentences.
+  - Automatically caches every JSON lookup and MP3 file locally (`data/spelling_bee.db` and `data/audio_cache/`) so repeated practice uses zero extra API quota.
+  - Falls back smoothly to your browser's speech synthesis (`Web Speech API`) for Unabridged-only words or offline practice.
+- **Parent Pronouncer Console (`Practice` Tab):**
+  - Smart session builder: **Smart Mix** (blends 2027 missed words, 2024–25 missed words, and untested words), **Untested First**, **Missed in 2027**, **Missed in 2024–25**, **Random**, and **Alphabetical (A–Z)**.
+  - Official Bee Stage Card ready for every question (*"Definition?"*, *"Part of speech?"*, *"Language of origin?"*, *"Use it in a sentence?"*, *"Alternate pronunciations?"*).
+  - Fast 1-key scoring, mistake notes, undo, skip, and automatic background pre-fetching of the next word.
+- **Word Bank & Custom List Import (`Word Bank` Tab):**
+  - Search, filter by level/status (`Untested`, `Needs Review`, `Missed in 2024–25`, `Never Tested (2024–27)`, `Starred`), star words, save parent memory notes, and import the **450-word School Spelling Bee Study List** (or any custom list).
+- **Progress Tracking & Excel Export (`Progress` Tab & `app/exporter.py`):**
+  - Per-level mastery cards, expandable session-by-session word logs, and **1-click Export to Excel (`.xlsx`)** in the date-column format with `SUM`/`COUNTIF` summary formulas.
+
+---
+
+## Project Structure
+
+```text
+SpellingBee/
+├── app/
+│   ├── __init__.py
+│   ├── db.py              # SQLite schema, stats queries, and smart selection strategies
+│   ├── exporter.py        # .xlsx progress workbook generator
+│   ├── mw_client.py       # Merriam-Webster Collegiate + Medical API v3 client & cache
+│   ├── server.py          # FastAPI backend & REST API
+│   └── static/
+│       ├── index.html     # Single-page frontend
+│       ├── styles.css
+│       └── app.js
+├── data/
+│   └── config.example.json # Template for local Settings (copy/auto-created as config.json)
+├── scripts/
+│   ├── extract_pdf.py     # Extracts & validates words/stories from SpellingBee2027.pdf
+│   ├── import_history.py  # Imports 2024–2025 attempts from Spelling Bee Test.xlsx
+│   └── init_db.py         # Idempotent DB setup + extraction + history import
+├── requirements.txt
+├── start.bat              # Windows 1-click launcher
+└── README.md
+```
+
+---
+
+## Setup Instructions (Windows)
+
+### 1. Prerequisites
+- Python **3.11+** (tested on Python 3.12)
+
+### 2. Create Virtual Environment & Install Dependencies
+```powershell
+python -m venv .venv
+.\.venv\Scripts\pip.exe install -r requirements.txt
+```
+
+### 3. Add Your Local Word List PDF (and Optional Past Spreadsheet)
+Place your local files in the project root (these files are gitignored and never committed):
+- `SpellingBee2027.pdf` — official 2027 *Words of the Champions* PDF *(required for extraction)*
+- `Spelling Bee Test.xlsx` — optional 2024–2025 tracking spreadsheet to import prior history
+
+### 4. Initialize the Local Database
+```powershell
+.\.venv\Scripts\python.exe scripts\init_db.py
+```
+This extracts the 2027 words into `data/extracted_2027.json`, creates `data/spelling_bee.db`, and imports any matching 2024–2025 history.
+
+### 5. Launch the App
+Double-click **`start.bat`** (or run):
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.server:app --host 127.0.0.1 --port 8765
+```
+Then open `http://127.0.0.1:8765` in your browser.
+
+---
+
+## Merriam-Webster API Setup (Optional, Free)
+
+1. Register a free developer account at [dictionaryapi.com](https://dictionaryapi.com/) and request two free keys:
+   - **Key 1:** **Merriam-Webster's Collegiate® Dictionary** *(covers most words + human MP3 audio)*
+   - **Key 2:** **Merriam-Webster's Medical Dictionary** *(covers tough Two/Three Bee medical & science terms)*
+2. Open the app's **Settings** tab, paste both keys, and click **Save & Test Keys**.
+3. Your keys are stored locally in `data/config.json` (gitignored). You can also use **Pre-cache Next 50 Words** in Settings to download dictionary data and audio ahead of time for offline practice.
+
+---
+
+## Keyboard Shortcuts (During Active Oral Test)
+
+| Key | Action |
+| :--- | :--- |
+| `Space` | Play pronunciation audio |
+| `R` | Slow replay (`0.72x`) |
+| `1` | Mark **Correct** |
+| `0` | Mark **Missed** |
+| `S` | **Skip** word without recording |
+| `Z` | **Undo** last recorded attempt |
+
+*(Shortcuts automatically pause while typing in the Mistake Note input.)*
+
+---
+
+## Privacy & Gitignore
+
+All personal data, API keys, copyrighted word-list PDFs, downloaded audio, and local databases stay strictly on your machine and are excluded from version control via `.gitignore`:
+- `data/config.json`
+- `data/spelling_bee.db*` & `data/audio_cache/`
+- `data/extracted_2027.json`
+- `SpellingBee2027.pdf` & `*.xlsx`
